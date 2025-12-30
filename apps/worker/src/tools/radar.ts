@@ -1,0 +1,136 @@
+import type { Env } from '../env.js';
+import type { ToolInput, ToolOutput, EvidenceCard } from '@tracepilot/shared';
+import { CONFIG } from '@tracepilot/shared';
+import { Logger } from '../middleware/logging.js';
+import { z } from 'zod';
+
+/**
+ * Cloudflare Radar tool: Internet-wide context only
+ * Data used under CC BY-NC 4.0 license
+ */
+
+const RadarToolInputSchema = z.object({
+    target: z.string(),
+    options: z.object({}).optional(),
+});
+
+export async function radarTool(input: ToolInput, env: Env, logger: Logger): Promise<ToolOutput> {
+    const { target } = RadarToolInputSchema.parse(input);
+
+    logger.info('Running Cloudflare Radar tool', { target });
+
+    // Check cache
+    const cacheKey = `radar:${target}`;
+    const cached = await env.KV.get(cacheKey);
+
+    if (cached) {
+        logger.info('Radar result from cache', { target });
+        return {
+            success: true,
+            evidence: JSON.parse(cached),
+            metadata: { duration: 0, cached: true },
+        };
+    }
+
+    // Extract domain from target (if URL)
+    let domain = target;
+    try {
+        const url = new URL(target.startsWith('http') ? target : `https://${target}`);
+        domain = url.hostname;
+    } catch {
+        // Use target as-is
+    }
+
+    // For MVP, we'll query basic domain ranking/stats
+    // Radar API endpoint for domain ranking
+    const endpoint = `https://api.cloudflare.com/client/v4/radar/ranking/domain/${encodeURIComponent(domain)}`;
+
+    try {
+        const response = await fetch(endpoint, {
+            headers: {
+                Authorization: `Bearer ${env.CF_RADAR_TOKEN}`,
+                'Content-Type': 'application/json',
+            },
+            signal: AbortSignal.timeout(CONFIG.TIMEOUT.RADAR_API),
+        });
+
+        if (!response.ok) {
+            logger.warn('Radar API request failed', { domain, status: response.status });
+
+            // Provide partial result
+            return {
+                success: true,
+                evidence: {
+                    id: `radar-${Date.now()}`,
+                    type: 'radar',
+                    title: `Cloudflare Radar Context for ${domain}`,
+                    sources: [
+                        {
+                            provider: 'Cloudflare Radar',
+                            endpoint: 'https://api.cloudflare.com/client/v4/radar',
+                            queriedAt: new Date().toISOString(),
+                        },
+                    ],
+                    timestamp: new Date().toISOString(),
+                    payload: {
+                        domain,
+                        available: false,
+                        note: 'Radar data not available for this domain',
+                    },
+                    confidence: 'low',
+                    notes:
+                        'Cloudflare Radar provides internet-wide context only. This does NOT prove the specific site is down. Data used under CC BY-NC 4.0.',
+                },
+            };
+        }
+
+        const data: any = await response.json();
+
+        // Parse ranking data
+        const ranking = data.result?.rank || null;
+        const categories = data.result?.categories || [];
+
+        const payload = {
+            domain,
+            ranking: ranking ? { global: ranking } : undefined,
+            categories: categories.length > 0 ? categories : undefined,
+            note: 'This shows internet-wide popularity and categorization, not site-specific availability',
+            attribution: 'Powered by Cloudflare Radar (CC BY-NC 4.0)',
+        };
+
+        const evidence: EvidenceCard = {
+            id: `radar-${Date.now()}`,
+            type: 'radar',
+            title: `Cloudflare Radar Context for ${domain}`,
+            sources: [
+                {
+                    provider: 'Cloudflare Radar',
+                    endpoint,
+                    queriedAt: new Date().toISOString(),
+                },
+            ],
+            timestamp: new Date().toISOString(),
+            payload,
+            confidence: 'med',
+            notes:
+                'Internet-wide context only. Does NOT indicate site-specific issues. Data: Cloudflare Radar (CC BY-NC 4.0)',
+        };
+
+        // Cache result
+        await env.KV.put(cacheKey, JSON.stringify(evidence), {
+            expirationTtl: CONFIG.CACHE_TTL.RADAR,
+        });
+
+        return {
+            success: true,
+            evidence,
+        };
+    } catch (error) {
+        logger.error('Radar tool error', { domain, error: String(error) });
+
+        return {
+            success: false,
+            error: `Radar API error: ${error}`,
+        };
+    }
+}

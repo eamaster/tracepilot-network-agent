@@ -1,0 +1,161 @@
+import type { Env } from '../env.js';
+import type { ToolInput, ToolOutput, EvidenceCard, HTTPPayload } from '@tracepilot/shared';
+import { CONFIG } from '@tracepilot/shared';
+import { Logger } from '../middleware/logging.js';
+import { validateTarget, resolveDomainSafe, isPrivateIP } from '../security/ssrf.js';
+import { z } from 'zod';
+
+/**
+ * HTTP probe tool: Safe HTTP request with SSRF protection
+ */
+
+const HTTPProbeInputSchema = z.object({
+    target: z.string(),
+    options: z.object({}).optional(),
+});
+
+export async function httpProbeTool(input: ToolInput, env: Env, logger: Logger): Promise<ToolOutput> {
+    const { target } = HTTPProbeInputSchema.parse(input);
+
+    logger.info('Running HTTP probe tool', { target });
+
+    // Parse target URL
+    let url: URL;
+    try {
+        // If target doesn't start with protocol, assume https
+        const urlString = target.startsWith('http') ? target : `https://${target}`;
+        url = new URL(urlString);
+    } catch (error) {
+        return {
+            success: false,
+            error: `Invalid URL: ${target}`,
+        };
+    }
+
+    // Validate URL scheme
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        return {
+            success: false,
+            error: 'Only HTTP and HTTPS protocols are allowed',
+        };
+    }
+
+    // Resolve hostname via DoH and check for private IPs
+    const hostname = url.hostname;
+
+    // If hostname is already an IP, check it directly
+    if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)) {
+        if (isPrivateIP(hostname)) {
+            return {
+                success: false,
+                error: 'Target resolves to private IP (blocked by SSRF protection)',
+            };
+        }
+    } else {
+        // Resolve domain via DoH
+        const resolved = await resolveDomainSafe(hostname);
+        if (resolved.error) {
+            return {
+                success: false,
+                error: `DNS resolution failed: ${resolved.error}`,
+            };
+        }
+        logger.info('Resolved domain', { hostname, ip: resolved.ip });
+    }
+
+    // Make HTTP request with safety limits
+    const startTime = Date.now();
+    let response: Response;
+
+    try {
+        response = await fetch(url.toString(), {
+            method: 'GET',
+            redirect: 'manual', // Don't follow redirects automatically
+            signal: AbortSignal.timeout(CONFIG.TIMEOUT.HTTP_PROBE),
+            headers: {
+                'User-Agent': 'TracePilot/1.0 (Network Diagnostics Bot)',
+            },
+        });
+    } catch (error) {
+        const duration = Date.now() - startTime;
+        logger.warn('HTTP probe failed', { target, error: String(error), duration });
+
+        return {
+            success: true, // Not a tool failure, just network unreachable
+            evidence: {
+                id: `http-${Date.now()}`,
+                type: 'http',
+                title: `HTTP Probe for ${target}`,
+                sources: [
+                    {
+                        provider: 'Direct HTTP Request',
+                        endpoint: url.toString(),
+                        queriedAt: new Date().toISOString(),
+                    },
+                ],
+                timestamp: new Date().toISOString(),
+                payload: {
+                    url: url.toString(),
+                    error: String(error),
+                    timing: { total: duration },
+                },
+                confidence: 'low',
+                notes: `Connection failed: ${error}`,
+            },
+        };
+    }
+
+    const duration = Date.now() - startTime;
+
+    // Redact sensitive headers
+    const safeHeaders: Record<string, string> = {};
+    const allowedHeaders = ['server', 'content-type', 'cache-control', 'content-length', 'location'];
+
+    for (const header of allowedHeaders) {
+        const value = response.headers.get(header);
+        if (value) {
+            safeHeaders[header] = value;
+        }
+    }
+
+    // Build payload
+    const payload: HTTPPayload = {
+        url: url.toString(),
+        status: response.status,
+        statusText: response.statusText,
+        headers: safeHeaders,
+        timing: {
+            total: duration,
+        },
+    };
+
+    // Handle redirects
+    if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('Location');
+        if (location) {
+            payload.redirectChain = [location];
+        }
+    }
+
+    const evidence: EvidenceCard = {
+        id: `http-${Date.now()}`,
+        type: 'http',
+        title: `HTTP Probe for ${target}`,
+        sources: [
+            {
+                provider: 'Direct HTTP Request',
+                endpoint: url.toString(),
+                queriedAt: new Date().toISOString(),
+            },
+        ],
+        timestamp: new Date().toISOString(),
+        payload,
+        confidence: response.ok ? 'high' : 'med',
+        notes: response.ok ? undefined : `HTTP ${response.status}: ${response.statusText}`,
+    };
+
+    return {
+        success: true,
+        evidence,
+    };
+}
