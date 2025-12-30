@@ -1,0 +1,93 @@
+import type { Env } from '../env.js';
+import type { Run } from '@tracepilot/shared';
+import { CONFIG } from '@tracepilot/shared';
+
+/**
+ * Storage interface for run persistence
+ * Implemented with KV, can be swapped to D1 later
+ */
+
+export interface IStorage {
+    saveRun(runId: string, run: Run): Promise<void>;
+    getRun(runId: string): Promise<Run | null>;
+    updateRun(runId: string, updates: Partial<Run>): Promise<void>;
+    listRuns(limit?: number): Promise<Run[]>;
+}
+
+/**
+ * KV implementation with privacy controls and TTL
+ */
+export class KVStorage implements IStorage {
+    constructor(private kv: KVNamespace) { }
+
+    private redactHeaders(headers: Record<string, string>): Record<string, string> {
+        const redacted: Record<string, string> = {};
+
+        for (const [key, value] of Object.entries(headers)) {
+            const lowerKey = key.toLowerCase();
+            if (CONFIG.SENSITIVE_HEADERS.includes(lowerKey)) {
+                redacted[key] = '[REDACTED]';
+            } else {
+                redacted[key] = value;
+            }
+        }
+
+        return redacted;
+    }
+
+    async saveRun(runId: string, run: Run): Promise<void> {
+        const key = `run:${runId}`;
+
+        // Deep copy and redact sensitive data
+        const sanitizedRun = JSON.parse(JSON.stringify(run));
+
+        // Redact headers from evidence cards
+        for (const evidence of sanitizedRun.evidence || []) {
+            if (evidence.payload?.headers) {
+                evidence.payload.headers = this.redactHeaders(evidence.payload.headers);
+            }
+        }
+
+        await this.kv.put(key, JSON.stringify(sanitizedRun), {
+            expirationTtl: CONFIG.CACHE_TTL.RUN_STORAGE,
+        });
+    }
+
+    async getRun(runId: string): Promise<Run | null> {
+        const key = `run:${runId}`;
+        const data = await this.kv.get(key);
+
+        if (!data) {
+            return null;
+        }
+
+        return JSON.parse(data);
+    }
+
+    async updateRun(runId: string, updates: Partial<Run>): Promise<void> {
+        const existing = await this.getRun(runId);
+
+        if (!existing) {
+            throw new Error(`Run ${runId} not found`);
+        }
+
+        const updated = { ...existing, ...updates, updatedAt: new Date().toISOString() };
+        await this.saveRun(runId, updated);
+    }
+
+    async listRuns(limit: number = 10): Promise<Run[]> {
+        // Note: KV list is eventually consistent and has limitations
+        // For production, consider D1 for better querying
+        const list = await this.kv.list({ prefix: 'run:', limit });
+
+        const runs: Run[] = [];
+        for (const key of list.keys) {
+            const data = await this.kv.get(key.name);
+            if (data) {
+                runs.push(JSON.parse(data));
+            }
+        }
+
+        return runs.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    }
+}

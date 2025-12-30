@@ -1,0 +1,41 @@
+/**
+ * TracePilot Shared Package
+ * Types, schemas, and utilities shared between frontend and Worker
+ */
+
+// Config
+export { CONFIG } from './config.js';
+export type { AtlasRegionPreset } from './config.js';
+
+// Evidence schemas
+export {
+    EvidenceTypeSchema,
+    ConfidenceLevelSchema,
+    SourceProvenanceSchema,
+    EvidenceCardSchema,
+    DNSRecordSchema,
+    DNSPayloadSchema,
+    IdentityPayloadSchema,
+    HTTPPayloadSchema,
+} from './schemas/evidence.js';
+export type {
+    EvidenceType,
+    ConfidenceLevel,
+    SourceProvenance,
+    EvidenceCard,
+    DNSPayload,
+    IdentityPayload,
+    HTTPPayload,
+} from './schemas/evidence.js';
+
+// Tool schemas
+export { ToolInputSchema, ToolOutputSchema, ToolCallSchema, ToolDefinitionSchema } from './schemas/tool.js';
+export type { ToolInput, ToolOutput, ToolCall, ToolDefinition } from './schemas/tool.js';
+
+// API schemas
+export { ChatRequestSchema, ChatEventSchema, RunSchema, ConfirmationRequestSchema } from './schemas/api.js';
+export type { ChatRequest, ChatEvent, Run, ConfirmationRequest } from './schemas/api.js';
+
+// Normalizers
+export { normalizeDNSResponses } from './normalizers/dns.js';
+export { mergeIdentityData } from './normalizers/identity.js';

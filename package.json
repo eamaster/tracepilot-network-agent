@@ -1,0 +1,34 @@
+{
+  "name": "tracepilot-network-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Production-quality network troubleshooting agent running on GitHub Pages + Cloudflare Workers",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev --workspace=apps/web",
+    "dev:worker": "npm run dev --workspace=apps/worker",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/YOUR_USERNAME/tracepilot-network-agent.git"
+  },
+  "keywords": [
+    "network",
+    "diagnostics",
+    "dns",
+    "troubleshooting",
+    "cloudflare-workers"
+  ],
+  "author": "",
+  "license": "MIT"
+}

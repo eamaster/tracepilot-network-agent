@@ -1,0 +1,20 @@
+name = "tracepilot-worker"
+main = "src/index.ts"
+compatibility_date = "2023-12-18"
+
+# KV namespace for run storage and caching
+[[kv_namespaces]]
+binding = "KV"
+id = "YOUR_KV_NAMESPACE_ID"
+preview_id = "YOUR_PREVIEW_KV_NAMESPACE_ID"
+
+# NOTE: Secrets are set via `wrangler secret put <NAME>`
+# Required secrets:
+# - ALLOWED_ORIGINS (e.g., "https://username.github.io")
+# - CF_RADAR_TOKEN
+# - IPINFO_TOKEN
+#
+# Optional secrets:
+# - GEMINI_API_KEY
+# - RIPE_ATLAS_KEY
+# - UPTIMEROBOT_KEY
