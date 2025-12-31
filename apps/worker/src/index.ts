@@ -15,8 +15,11 @@ import { httpProbeTool } from './tools/http-probe.js';
 import { radarTool } from './tools/radar.js';
 
 // Import agent
-import { runPlaybook } from './agent/playbook.js';
+import { runPlaybook, runPlaybookStreaming } from './agent/playbook.js';
 import { generateMarkdownReport } from './agent/report.js';
+
+// Import SSE utilities
+import { SSEEncoder, createSSEStream } from './utils/sse.js';
 
 /**
  * Main Worker entry point
@@ -179,6 +182,28 @@ async function handleChat(
 
     logger.info('Chat request', { symptom: chatRequest.symptom, mode: chatRequest.mode });
 
+    // Detect streaming request
+    const url = new URL(request.url);
+    const wantsStreaming =
+        request.headers.get('Accept')?.includes('text/event-stream') || url.searchParams.get('stream') === '1';
+
+    if (wantsStreaming) {
+        return handleChatStreaming(chatRequest, env, logger, toolRegistry, storage);
+    } else {
+        return handleChatJSON(chatRequest, env, logger, toolRegistry, storage);
+    }
+}
+
+/**
+ * JSON mode (existing behavior)
+ */
+async function handleChatJSON(
+    chatRequest: any,
+    env: Env,
+    logger: Logger,
+    toolRegistry: ToolRegistry,
+    storage: KVStorage
+): Promise<Response> {
     // Run playbook
     const result = await runPlaybook(
         chatRequest.symptom,
@@ -194,6 +219,7 @@ async function handleChat(
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         symptom: chatRequest.symptom,
+        target: result.target, // Store validated target
         mode: chatRequest.mode || 'playbook',
         status: 'completed' as const,
         evidence: result.evidence,
@@ -222,6 +248,51 @@ async function handleChat(
             headers: { 'Content-Type': 'application/json' },
         }
     );
+}
+
+/**
+ * SSE streaming mode (new)
+ */
+async function handleChatStreaming(
+    chatRequest: any,
+    env: Env,
+    logger: Logger,
+    toolRegistry: ToolRegistry,
+    storage: KVStorage
+): Promise<Response> {
+    const { readable, writer } = createSSEStream();
+
+    // Run playbook in background and stream events
+    runPlaybookStreaming(
+        chatRequest.symptom,
+        chatRequest.sessionId || 'anonymous',
+        toolRegistry,
+        env,
+        logger,
+        storage,
+        writer
+    ).catch((error) => {
+        logger.error('Streaming playbook error', { error: String(error) });
+        try {
+            writer.write(
+                SSEEncoder.encode({
+                    type: 'error',
+                    data: { message: 'Internal error during streaming', code: 'STREAM_ERROR' },
+                })
+            );
+            writer.close();
+        } catch (writerError) {
+            logger.error('Failed to write error event', { error: String(writerError) });
+        }
+    });
+
+    return new Response(readable, {
+        headers: {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            'Connection': 'keep-alive',
+        },
+    });
 }
 
 /**

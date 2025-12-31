@@ -17,6 +17,8 @@ export {
     DNSPayloadSchema,
     IdentityPayloadSchema,
     HTTPPayloadSchema,
+    TLSPayloadSchema,
+    RoutingPayloadSchema,
 } from './schemas/evidence.js';
 export type {
     EvidenceType,
@@ -26,6 +28,8 @@ export type {
     DNSPayload,
     IdentityPayload,
     HTTPPayload,
+    TLSPayload,
+    RoutingPayload,
 } from './schemas/evidence.js';
 
 // Tool schemas

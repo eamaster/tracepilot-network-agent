@@ -22,6 +22,10 @@ export const ChatRequestSchema = z.object({
 // Chat SSE events
 export const ChatEventSchema = z.discriminatedUnion('type', [
     z.object({
+        type: z.literal('run.started'),
+        data: z.object({ runId: z.string() }),
+    }),
+    z.object({
         type: z.literal('assistant.delta'),
         data: z.object({ text: z.string() }),
     }),
@@ -61,6 +65,7 @@ export const RunSchema = z.object({
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
     symptom: z.string(),
+    target: z.string().optional(), // Parsed and SSRF-validated target
     mode: z.enum(['playbook', 'llm']),
     status: z.enum(['running', 'completed', 'failed', 'awaiting_confirmation']),
     evidence: z.array(EvidenceCardSchema),
@@ -86,12 +91,30 @@ export const RunSchema = z.object({
             nextSteps: z.array(z.string()),
         })
         .optional(),
+    // Confirmation tracking
+    confirmedTools: z.record(z.boolean()).optional(),
+    // Async job tracking
+    asyncJobs: z
+        .record(
+            z.object({
+                tool: z.string(),
+                attempts: z.number().default(0),
+                lastChecked: z.string().datetime(),
+                status: z.enum(['pending', 'in_progress', 'completed', 'timed_out', 'failed']),
+                startedAt: z.string().datetime(),
+                host: z.string().optional(), // For SSL Labs
+                measurementId: z.string().optional(), // For RIPE Atlas
+                target: z.string(),
+            })
+        )
+        .optional(),
 });
 
 // Confirmation request
 export const ConfirmationRequestSchema = z.object({
     runId: z.string(),
-    sessionId: z.string(),
+    sessionId: z.string().optional(), // Optional for frontend flexibility
+    tools: z.array(z.string()), // Tool-specific confirmation
     confirmed: z.boolean(),
 });
 

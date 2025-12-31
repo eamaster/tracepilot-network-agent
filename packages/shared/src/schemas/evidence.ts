@@ -100,7 +100,36 @@ export const HTTPPayloadSchema = z.object({
     error: z.string().optional(),
 });
 
+// TLS payload schema (SSL Labs)
+export const TLSPayloadSchema = z.object({
+    host: z.string(), // SSL Labs uses host (not target) as job identifier
+    protocols: z.array(z.string()), // e.g., ["TLSv1.2", "TLSv1.3"]
+    cipherSuites: z.array(z.string()),
+    grade: z.string().optional(), // SSL Labs grade (A+, A, B, etc.)
+    weaknesses: z.array(z.string()).optional(),
+    certExpiry: z.string().datetime().optional(),
+});
+
+// Routing payload schema (RIPE Atlas)
+export const RoutingPayloadSchema = z.object({
+    target: z.string(),
+    measurementId: z.string(), // Actual measurement ID from Atlas API
+    probeCount: z.number(),
+    region: z.string().optional(),
+    latency: z
+        .object({
+            min: z.number(),
+            avg: z.number(),
+            max: z.number(),
+        })
+        .optional(),
+    packetLoss: z.number().optional(),
+    pathDiversity: z.number().optional(), // Different AS paths seen
+});
+
 // Type exports for payloads
 export type DNSPayload = z.infer<typeof DNSPayloadSchema>;
 export type IdentityPayload = z.infer<typeof IdentityPayloadSchema>;
 export type HTTPPayload = z.infer<typeof HTTPPayloadSchema>;
+export type TLSPayload = z.infer<typeof TLSPayloadSchema>;
+export type RoutingPayload = z.infer<typeof RoutingPayloadSchema>;

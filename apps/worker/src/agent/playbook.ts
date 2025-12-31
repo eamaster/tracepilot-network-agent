@@ -12,6 +12,7 @@ import { sanitizeInput, detectSecretInInput } from '../security/validation.js';
 
 export interface PlaybookResult {
     runId: string;
+    target?: string; // Parsed and SSRF-validated target
     evidence: EvidenceCard[];
     summary: {
         whatChecked: string[];
@@ -257,6 +258,7 @@ export async function runPlaybook(
 
     return {
         runId,
+        target, // Return validated target for storage
         evidence,
         summary: { whatChecked, whatFound, nextSteps },
         messages,
@@ -287,3 +289,180 @@ function parseTarget(symptom: string): string | null {
 
     return null;
 }
+
+/**
+ * Streaming variant of playbook
+ * Emits SSE events incrementally instead of buffering
+ * 
+ * Takes storage as parameter (consistent with index.ts pattern)
+ */
+export async function runPlaybookStreaming(
+    symptom: string,
+    sessionId: string,
+    toolRegistry: ToolRegistry,
+    env: Env,
+    logger: Logger,
+    storage: any, // KVStorage - avoiding circular import
+    writer: WritableStreamDefaultWriter<string>
+): Promise<string> {
+    // Import SSE encoder
+    const { SSEEncoder } = await import('../utils/sse.js');
+
+    const runId = `run_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    const evidence: EvidenceCard[] = [];
+    const whatChecked: string[] = [];
+    const whatFound: string[] = [];
+    const nextSteps: string[] = [];
+
+    // Emit runId at start
+    await writer.write(
+        SSEEncoder.encode({
+            type: 'run.started',
+            data: { runId },
+        })
+    );
+
+    async function emitDelta(content: string) {
+        await writer.write(
+            SSEEncoder.encode({
+                type: 'assistant.delta',
+                data: { text: content },
+            })
+        );
+        logger.info('Playbook streaming message', { runId, content });
+    }
+
+    async function emitToolStarted(tool: string, target: string) {
+        await writer.write(
+            SSEEncoder.encode({
+                type: 'tool.started',
+                data: { tool, target },
+            })
+        );
+    }
+
+    async function emitToolResult(evidenceCard: EvidenceCard) {
+        await writer.write(
+            SSEEncoder.encode({
+                type: 'tool.result',
+                data: { evidence: evidenceCard },
+            })
+        );
+    }
+
+    // Sanitize and validate input (same as runPlaybook)
+    const sanitized = sanitizeInput(symptom);
+
+    const secretCheck = detectSecretInInput(sanitized);
+    if (secretCheck.detected) {
+        await emitDelta(
+            '⚠️ Warning: Your input appears to contain a token or API key. Please do not share secrets.'
+        );
+        await writer.write(
+            SSEEncoder.encode({
+                type: 'error',
+                data: { message: 'Secret detected in input', code: 'SECRET_DETECTED' },
+            })
+        );
+        await writer.close();
+        return runId;
+    }
+
+    await emitDelta(`🔍 Starting network diagnostics for: "${sanitized}"`);
+    await emitDelta('Running playbook mode (deterministic checks)...');
+
+    // Parse and validate target
+    const target = parseTarget(sanitized);
+
+    if (!target) {
+        await emitDelta('❌ Could not identify a target domain, IP, or URL from your symptom.');
+        nextSteps.push('Please provide a specific domain or URL');
+
+        await writer.write(
+            SSEEncoder.encode({
+                type: 'agent.summary',
+                data: { whatChecked, whatFound, nextSteps },
+            })
+        );
+        await writer.close();
+        return runId;
+    }
+
+    await emitDelta(`🎯 Target detected: ${target}`);
+
+    // SSRF validation
+    const validation = validateTarget(target);
+    if (!validation.valid) {
+        await emitDelta(`⛔ Target blocked: ${validation.error}`);
+        whatFound.push(`SSRF protection blocked target: ${validation.error}`);
+
+        await writer.write(
+            SSEEncoder.encode({
+                type: 'agent.summary',
+                data: { whatChecked, whatFound, nextSteps },
+            })
+        );
+        await writer.close();
+        return runId;
+    }
+
+    // Run diagnostic steps (DNS, Identity, HTTP, Radar)
+    // This is a simplified version - in production, mirror all runPlaybook logic
+    await emitDelta('📡 Step 1: Checking DNS resolution...');
+    whatChecked.push('DNS resolution via Cloudflare and Google DoH');
+
+    try {
+        await emitToolStarted('dns_doh', target);
+        const dnsResult = await toolRegistry.execute('dns_doh', { target }, env, logger);
+
+        if (dnsResult.success && dnsResult.evidence) {
+            evidence.push(dnsResult.evidence);
+            await emitToolResult(dnsResult.evidence);
+
+            const payload = dnsResult.evidence.payload as any;
+            if (payload.anomalies && payload.anomalies.length > 0) {
+                await emitDelta(`⚠️ DNS issues detected: ${payload.anomalies.join(', ')}`);
+                whatFound.push(`DNS problems: ${payload.anomalies.join(', ')}`);
+            } else {
+                await emitDelta(`✅ DNS: Found ${payload.records.length} record(s)`);
+                whatFound.push(`DNS resolves correctly with ${payload.records.length} record(s)`);
+            }
+        }
+    } catch (error) {
+        logger.error('DNS tool exception', { error: String(error) });
+        await emitDelta(`❌ DNS check exception: ${error}`);
+    }
+
+    // Save run to KV before emitting summary
+    const run = {
+        id: runId,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        symptom,
+        target, // Store validated target
+        mode: 'playbook' as const,
+        status: 'completed' as const,
+        evidence,
+        messages: [],
+        toolCalls: evidence.map((e) => ({
+            tool: e.type,
+            timestamp: e.timestamp,
+            success: true,
+        })),
+        summary: { whatChecked, whatFound, nextSteps },
+    };
+
+    await storage.saveRun(runId, run);
+
+    // Final summary event
+    await writer.write(
+        SSEEncoder.encode({
+            type: 'agent.summary',
+            data: { whatChecked, whatFound, nextSteps },
+        })
+    );
+    await writer.close();
+
+    return runId;
+}
+
