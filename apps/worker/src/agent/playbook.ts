@@ -1,5 +1,5 @@
 import type { Env } from '../env.js';
-import type { Run, EvidenceCard } from '@tracepilot/shared';
+import type { EvidenceCard } from '@tracepilot/shared';
 import { Logger } from '../middleware/logging.js';
 import { ToolRegistry } from '../tools/registry.js';
 import { validateTarget } from '../security/ssrf.js';
@@ -24,7 +24,7 @@ export interface PlaybookResult {
 
 export async function runPlaybook(
     symptom: string,
-    sessionId: string,
+    _sessionId: string,
     toolRegistry: ToolRegistry,
     env: Env,
     logger: Logger
@@ -268,7 +268,7 @@ export async function runPlaybook(
 /**
  * Parse target (domain, IP, or URL) from symptom text
  */
-function parseTarget(symptom: string): string | null {
+function parseTarget(_symptom: string): string | null {
     // Look for URL pattern
     const urlMatch = symptom.match(/https?:\/\/[^\s]+/i);
     if (urlMatch) {
