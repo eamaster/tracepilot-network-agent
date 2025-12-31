@@ -5,8 +5,9 @@ import { rateLimitMiddleware } from './middleware/rate-limit.js';
 import { Logger, generateRequestId } from './middleware/logging.js';
 import { KVStorage } from './storage/kv-storage.js';
 import { ToolRegistry } from './tools/registry.js';
-import { ChatRequestSchema } from '@tracepilot/shared';
+import { ChatRequestSchema, ConfirmationRequestSchema } from '@tracepilot/shared';
 import { z } from 'zod';
+import { validateTarget } from './security/ssrf.js';
 
 // Import tools
 import { dnsDohTool } from './tools/dns-doh.js';
@@ -146,9 +147,11 @@ export default {
                 }
 
                 response = await handleChat(request, env, logger, toolRegistry, storage);
+            } else if (path === '/api/deep/confirm' && request.method === 'POST') {
+                response = await handleDeepConfirm(request, env, storage, logger);
             } else if (path.startsWith('/api/run/') && request.method === 'GET') {
                 const runId = path.split('/')[3];
-                response = await handleGetRun(runId, storage, logger);
+                response = await handleGetRun(runId, storage, logger, env);
             } else if (path.startsWith('/api/report/') && request.method === 'GET') {
                 const runId = path.split('/')[3];
                 response = await handleGetReport(runId, storage, logger);
@@ -325,9 +328,167 @@ async function handleChatStreaming(
 }
 
 /**
+ * POST /api/deep/confirm
+ * 
+ * Creates asyncJobs for confirmed tools using run.target
+ * Performs SSRF revalidation before starting jobs
+ */
+async function handleDeepConfirm(
+    request: Request,
+    env: Env,
+    storage: KVStorage,
+    logger: Logger
+): Promise<Response> {
+    try {
+        const body = await request.json();
+        const confirmRequest = ConfirmationRequestSchema.parse(body);
+
+        logger.info('Deep confirmation request', {
+            runId: confirmRequest.runId,
+            tools: confirmRequest.tools,
+            confirmed: confirmRequest.confirmed,
+        });
+
+        const run = await storage.getRun(confirmRequest.runId);
+
+        if (!run) {
+            return new Response(JSON.stringify({ error: 'Run not found' }), {
+                status: 404,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        }
+
+        // Validate run has target
+        if (!run.target) {
+            return new Response(
+                JSON.stringify({ error: 'Run has no validated target (cannot start deep tools)' }),
+                {
+                    status: 400,
+                    headers: { 'Content-Type': 'application/json' },
+                }
+            );
+        }
+
+        if (!confirmRequest.confirmed) {
+            logger.info('User cancelled deep tools', { runId: confirmRequest.runId, tools: confirmRequest.tools });
+            return new Response(JSON.stringify({ success: true, cancelled: true }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        }
+
+        // Re-validate SSRF before starting deep tools
+        const validation = validateTarget(run.target);
+        if (!validation.valid) {
+            logger.warn('SSRF validation failed for deep tool start', {
+                runId: confirmRequest.runId,
+                target: run.target,
+                error: validation.error,
+            });
+            return new Response(
+                JSON.stringify({ error: `Target blocked by SSRF protection: ${validation.error}` }),
+                {
+                    status: 403,
+                    headers: { 'Content-Type': 'application/json' },
+                }
+            );
+        }
+
+        // Create asyncJobs for confirmed tools
+        run.confirmedTools = run.confirmedTools || {};
+        run.asyncJobs = run.asyncJobs || {};
+
+        for (const toolName of confirmRequest.tools) {
+            run.confirmedTools[toolName] = true;
+
+            try {
+                if (toolName === 'ssl_labs') {
+                    const { startSSLLabsJob } = await import('./tools/ssl-labs.js');
+                    const host = extractHost(run.target);
+
+                    if (host) {
+                        const { host: jobHost } = await startSSLLabsJob(host, env, logger);
+
+                        run.asyncJobs[toolName] = {
+                            tool: toolName,
+                            attempts: 0,
+                            lastChecked: new Date().toISOString(),
+                            status: 'pending',
+                            startedAt: new Date().toISOString(),
+                            host: jobHost, // Host-based tracking
+                            target: run.target,
+                        };
+                    }
+                } else if (toolName === 'ripe_atlas') {
+                    const { startAtlasMeasurement } = await import('./tools/ripe-atlas.js');
+                    const region = 'global-lite'; // Default region
+
+                    const { measurementId } = await startAtlasMeasurement(run.target, region, env, logger);
+
+                    run.asyncJobs[toolName] = {
+                        tool: toolName,
+                        attempts: 0,
+                        lastChecked: new Date().toISOString(),
+                        status: 'pending',
+                        startedAt: new Date().toISOString(),
+                        measurementId, // MeasurementId-based tracking
+                        target: run.target,
+                    };
+                }
+            } catch (error) {
+                logger.error(`Failed to start ${toolName} job`, { error: String(error) });
+                run.asyncJobs[toolName] = {
+                    tool: toolName,
+                    attempts: 0,
+                    lastChecked: new Date().toISOString(),
+                    status: 'failed',
+                    startedAt: new Date().toISOString(),
+                    target: run.target,
+                };
+            }
+        }
+
+        run.updatedAt = new Date().toISOString();
+        await storage.saveRun(confirmRequest.runId, run);
+
+        logger.info('Deep tools started', { runId: confirmRequest.runId, jobs: Object.keys(run.asyncJobs) });
+
+        return new Response(JSON.stringify({ success: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+        });
+    } catch (error) {
+        logger.error('Deep confirm error', { error: String(error) });
+        return new Response(
+            JSON.stringify({ error: 'Failed to process confirmation' }),
+            {
+                status: 500,
+                headers: { 'Content-Type': 'application/json' },
+            }
+        );
+    }
+}
+
+/**
+ * Extract hostname from target (domain or URL)
+ */
+function extractHost(target: string): string | null {
+    try {
+        const url = new URL(target.startsWith('http') ? target : `https://${target}`);
+        return url.hostname;
+    } catch {
+        // Try as raw domain
+        if (/^[a-z0-9][\w\-\.]+[a-z0-9]$/i.test(target)) {
+            return target;
+        }
+        return null;
+    }
+}
+
+/**
  * GET /api/run/:id
  */
-async function handleGetRun(runId: string, storage: KVStorage, logger: Logger): Promise<Response> {
+async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, env: Env): Promise<Response> {
     logger.info('Get run', { runId });
 
     const run = await storage.getRun(runId);
@@ -339,10 +500,109 @@ async function handleGetRun(runId: string, storage: KVStorage, logger: Logger): 
         });
     }
 
+    // Check for pending async jobs and poll them
+    if (run.asyncJobs) {
+        for (const [toolName, job] of Object.entries(run.asyncJobs)) {
+            if (job.status === 'pending' || job.status === 'in_progress') {
+                // Perform ONE status check per poll request
+                const updated = await checkAsyncJobStatus(toolName, job, env, logger);
+
+                if (updated.status !== job.status || updated.evidence) {
+                    run.asyncJobs[toolName] = updated.job;
+                    run.updatedAt = new Date().toISOString();
+
+                    // If completed, add evidence to run
+                    if (updated.evidence) {
+                        run.evidence.push(updated.evidence);
+                    }
+
+                    await storage.saveRun(runId, run);
+                }
+            }
+        }
+    }
+
     return new Response(JSON.stringify(run), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
     });
+}
+
+/**
+ * Check async job status (bounded polling)
+ * Max 20 attempts OR 5 minutes, whichever comes first
+ * 
+ * Uses tool-specific job identifiers (host for SSL Labs, measurementId for Atlas)
+ */
+async function checkAsyncJobStatus(
+    toolName: string,
+    job: any,
+    env: Env,
+    logger: Logger
+): Promise<{ job: any; status: string; evidence?: any }> {
+    const now = new Date();
+    const elapsed = now.getTime() - new Date(job.startedAt).getTime();
+
+    // Timeout check (5 minutes or 20 attempts)
+    if (elapsed > 5 * 60 * 1000 || job.attempts >= 20) {
+        logger.warn('Async job timed out', { toolName, attempts: job.attempts, elapsed });
+        return {
+            job: {
+                ...job,
+                status: 'timed_out',
+                lastChecked: now.toISOString(),
+            },
+            status: 'timed_out',
+        };
+    }
+
+    logger.info('Checking async job status', { toolName, attempts: job.attempts });
+
+    // Fetch status from external API using tool-specific identifiers
+    let status: { status: string; evidence?: any };
+
+    try {
+        if (toolName === 'ssl_labs') {
+            const { checkSSLLabsStatus } = await import('./tools/ssl-labs.js');
+            // Use host, not jobId
+            status = await checkSSLLabsStatus(job.host, env, logger);
+        } else if (toolName === 'ripe_atlas') {
+            const { checkAtlasStatus } = await import('./tools/ripe-atlas.js');
+            // Use measurementId, not jobId
+            status = await checkAtlasStatus(job.measurementId, env, logger);
+        } else {
+            return {
+                job: {
+                    ...job,
+                    status: 'failed',
+                    lastChecked: now.toISOString(),
+                },
+                status: 'failed',
+            };
+        }
+
+        return {
+            job: {
+                ...job,
+                attempts: job.attempts + 1,
+                lastChecked: now.toISOString(),
+                status: status.status,
+            },
+            status: status.status,
+            evidence: status.evidence,
+        };
+    } catch (error) {
+        logger.error('Async job status check failed', { toolName, error: String(error) });
+        return {
+            job: {
+                ...job,
+                attempts: job.attempts + 1,
+                lastChecked: now.toISOString(),
+                status: 'failed',
+            },
+            status: 'failed',
+        };
+    }
 }
 
 /**
