@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { EvidenceCardSchema } from './evidence.js';
-import { ToolCallSchema } from './tool.js';
 
 /**
  * API request/response schemas for Worker endpoints
