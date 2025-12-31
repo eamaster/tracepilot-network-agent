@@ -37,7 +37,7 @@ jobs:
       - name: Build frontend
         run: npm run build --workspace=apps/web
         env:
-          VITE_API_BASE_URL: https://tracepilot-worker.YOUR_SUBDOMAIN.workers.dev
+          VITE_API_BASE_URL: https://tracepilot-worker.smah0085.workers.dev
 
       - name: Setup Pages
         uses: actions/configure-pages@v4
