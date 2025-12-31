@@ -97,6 +97,8 @@ export const HTTPPayloadSchema = z.object({
         })
         .optional(),
     redirectChain: z.array(z.string()).optional(),
+    potentialBlock: z.boolean().optional(),
+    blockReason: z.enum(['bot_protection', 'rate_limited', 'forbidden']).optional(),
     error: z.string().optional(),
 });
 

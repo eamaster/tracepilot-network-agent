@@ -17,6 +17,7 @@ const EnvSchema = z.object({
     GEMINI_API_KEY: z.string().optional(),
     RIPE_ATLAS_KEY: z.string().optional(),
     UPTIMEROBOT_KEY: z.string().optional(),
+    DEBUG_RADAR: z.string().optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

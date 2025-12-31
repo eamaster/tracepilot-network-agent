@@ -85,6 +85,12 @@ export async function runPlaybook(
         return { runId, evidence, summary: { whatChecked, whatFound, nextSteps }, messages };
     }
 
+    // State tracking for intelligent next steps
+    let dnsHadIssues = false;
+    let httpHadError = false;
+    let httpPotentialBlock = false;
+    let radarHadRank = false;
+
     // Step 1: DNS DoH check
     addMessage('📡 Step 1: Checking DNS resolution...');
     whatChecked.push('DNS resolution via Cloudflare and Google DoH');
@@ -97,15 +103,16 @@ export async function runPlaybook(
             const payload = dnsResult.evidence.payload as any;
 
             if (payload.anomalies && payload.anomalies.length > 0) {
+                dnsHadIssues = true;
                 addMessage(`⚠️ DNS issues detected: ${payload.anomalies.join(', ')}`);
                 whatFound.push(`DNS problems: ${payload.anomalies.join(', ')}`);
 
                 // Stop early on hard DNS failure
                 if (payload.records.length === 0) {
                     addMessage('🛑 Cannot proceed: DNS resolution completely failed.');
-                    nextSteps.push('Check if the domain exists');
+                    nextSteps.push('Check if the domain exists or is expired');
                     nextSteps.push('Verify DNS configuration with domain registrar');
-                    nextSteps.push('Try alternative DNS servers');
+                    nextSteps.push('Try using different public DNS resolvers (8.8.8.8, 1.1.1.1)');
                     return { runId, evidence, summary: { whatChecked, whatFound, nextSteps }, messages };
                 }
             } else {
@@ -113,10 +120,12 @@ export async function runPlaybook(
                 whatFound.push(`DNS resolves correctly with ${payload.records.length} record(s)`);
             }
         } else {
+            dnsHadIssues = true;
             addMessage(`❌ DNS check failed: ${dnsResult.error}`);
             whatFound.push(`DNS tool error: ${dnsResult.error}`);
         }
     } catch (error) {
+        dnsHadIssues = true;
         logger.error('DNS tool exception', { error: String(error) });
         addMessage(`❌ DNS check exception: ${error}`);
     }
@@ -170,31 +179,46 @@ export async function runPlaybook(
             const payload = httpResult.evidence.payload as any;
 
             if (payload.error) {
+                httpHadError = true;
                 addMessage(`❌ HTTP probe failed: ${payload.error}`);
                 whatFound.push(`Site unreachable: ${payload.error}`);
-                nextSteps.push('Check if the site is down');
-                nextSteps.push('Verify firewall rules');
-                nextSteps.push('Test from different networks');
+                nextSteps.push('Check if the server or application is down');
+                nextSteps.push('Verify local/network firewall rules for outgoing traffic');
+                nextSteps.push('Test host reachability from different geographical regions');
             } else {
                 const status = payload.status;
                 const timing = payload.timing?.total;
 
+                if (payload.potentialBlock) {
+                    httpPotentialBlock = true;
+                }
+
                 addMessage(`✅ HTTP: ${status} ${payload.statusText} (${timing}ms)`);
                 whatFound.push(`Site responding with HTTP ${status} in ${timing}ms`);
 
-                if (status >= 400) {
+                if (status >= 400 && status < 600) {
+                    httpHadError = true;
                     whatFound.push(`HTTP error status: ${status}`);
-                    nextSteps.push('Check server logs for error details');
+                    if (status >= 500) {
+                        nextSteps.push('Investigate server-side logs and application health');
+                    } else if (status === 403 || status === 429) {
+                        nextSteps.push('Check for IP-based blocking or rate-limiting on the server');
+                    }
                 }
 
                 if (payload.redirectChain) {
                     addMessage(`🔀 Redirect detected: ${payload.redirectChain.join(' → ')}`);
+                    if (httpPotentialBlock) {
+                        addMessage('⚠️ Note: Redirect suggests automated bot or CAPTCHA protection');
+                    }
                 }
             }
         } else {
+            httpHadError = true;
             addMessage(`❌ HTTP probe failed: ${httpResult.error}`);
         }
     } catch (error) {
+        httpHadError = true;
         logger.error('HTTP probe exception', { error: String(error) });
         addMessage(`❌ HTTP probe exception: ${error}`);
     }
@@ -211,6 +235,7 @@ export async function runPlaybook(
             const payload = radarResult.evidence.payload as any;
 
             if (payload.ranking) {
+                radarHadRank = true;
                 addMessage(`📈 Radar: Domain ranked #${payload.ranking.global} globally`);
                 whatFound.push(`Domain popularity: Top ${payload.ranking.global}`);
             } else {
@@ -228,30 +253,33 @@ export async function runPlaybook(
         addMessage(`⚠️ Radar check exception: ${error}`);
     }
 
-    // Generate summary and next steps
+    // Generate summary and intelligent next steps
     addMessage('\n📋 Summary:');
     addMessage(`What I checked: ${whatChecked.join(', ')}`);
     addMessage(`What I found: ${whatFound.join('; ')}`);
 
-    // Intelligent next steps
-    if (whatFound.some((f) => f.includes('unreachable') || f.includes('failed'))) {
-        if (!nextSteps.includes('Check if the site is down')) {
-            nextSteps.push('Verify the site is operational from another device/network');
+    // Intelligent next steps derivation
+    if (dnsHadIssues) {
+        nextSteps.push('Verify DNS propagation across multiple regions');
+    }
+
+    if (httpPotentialBlock) {
+        nextSteps.push('Verify site accessibility using a residential IP or common browser User-Agent');
+        nextSteps.push('Check if your source IP has a poor reputation (RBL lists)');
+    }
+
+    if (!dnsHadIssues && !httpHadError && !httpPotentialBlock) {
+        addMessage('✅ Basic diagnostics indicate a healthy site path.');
+        if (radarHadRank) {
+            addMessage('📈 Note: This is an established domain with global ranking - less likely to be a basic infrastructure failure.');
         }
-    }
-
-    if (whatFound.some((f) => f.includes('HTTP 5'))) {
-        nextSteps.push('Check server health and resources');
-        nextSteps.push('Review server error logs');
-    }
-
-    if (whatFound.some((f) => f.includes('DNS'))) {
-        nextSteps.push('Verify DNS propagation worldwide');
+        nextSteps.push('Request "Deep Diagnostics" (SSL Labs / RIPE Atlas) to investigate subtle issues');
+        nextSteps.push('Check local browser cache/extensions or local DNS settings');
     }
 
     if (nextSteps.length === 0) {
-        nextSteps.push('No critical issues detected');
-        nextSteps.push('Site appears to be functioning normally');
+        nextSteps.push('No obvious infrastructure issues detected');
+        nextSteps.push('Site appears to be functioning normally from this worker location');
     }
 
     addMessage(`\nNext steps: ${nextSteps.join('; ')}`);
@@ -260,7 +288,7 @@ export async function runPlaybook(
         runId,
         target, // Return validated target for storage
         evidence,
-        summary: { whatChecked, whatFound, nextSteps },
+        summary: { whatChecked, whatFound: Array.from(new Set(whatFound)), nextSteps: Array.from(new Set(nextSteps)) },
         messages,
     };
 }

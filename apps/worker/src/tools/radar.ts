@@ -89,13 +89,34 @@ export async function radarTool(input: ToolInput, env: Env, logger: Logger): Pro
 
         const data: any = await response.json();
 
-        // Parse ranking data
-        const ranking = data.result?.rank || null;
+        // Gated debug logging (redacted)
+        if (env.DEBUG_RADAR === 'true') {
+            logger.info('Radar API response shape', {
+                status: response.status,
+                keys: Object.keys(data),
+                resultKeys: data.result ? Object.keys(data.result) : null,
+                rankType: typeof data.result?.rank,
+                categoriesCount: data.result?.categories?.length,
+            });
+        }
+
+        // Parse ranking data (handles older object shape and newer array shape)
+        let globalRank: number | undefined;
+        if (typeof data.result?.rank === 'number') {
+            globalRank = data.result.rank;
+        } else if (Array.isArray(data.result?.rank)) {
+            // Find global popular rank if it's an array
+            const popular = data.result.rank.find((r: any) => r.type === 'POPULAR' || r.type === 'GLOBAL');
+            globalRank = popular?.rank;
+        } else if (data.result?.rank?.global) {
+            globalRank = data.result.rank.global;
+        }
+
         const categories = data.result?.categories || [];
 
         const payload = {
             domain,
-            ranking: ranking ? { global: ranking } : undefined,
+            ranking: globalRank ? { global: globalRank } : undefined,
             categories: categories.length > 0 ? categories : undefined,
             note: 'This shows internet-wide popularity and categorization, not site-specific availability',
             attribution: 'Powered by Cloudflare Radar (CC BY-NC 4.0)',

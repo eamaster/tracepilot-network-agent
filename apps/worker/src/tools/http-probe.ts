@@ -135,12 +135,26 @@ export async function httpProbeTool(input: ToolInput, _env: Env, logger: Logger)
         },
     };
 
-    // Handle redirects
+    // Handle redirects and detect potential blocks
     if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get('Location');
         if (location) {
             payload.redirectChain = [location];
+
+            // Bot-block detection
+            if (location.includes('/sorry/') || location.includes('/captcha/') || location.includes('challenges.cloudflare.com')) {
+                payload.potentialBlock = true;
+                payload.blockReason = 'bot_protection';
+                logger.info('Potential bot-block detected via redirect', { location });
+            }
         }
+    }
+
+    // Status-based block detection
+    if (response.status === 403 || response.status === 429) {
+        payload.potentialBlock = true;
+        payload.blockReason = response.status === 403 ? 'forbidden' : 'rate_limited';
+        logger.info('Potential bot-block detected via status', { status: response.status });
     }
 
     const evidence: EvidenceCard = {

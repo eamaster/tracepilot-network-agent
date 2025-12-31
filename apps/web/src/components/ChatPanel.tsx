@@ -258,10 +258,38 @@ export function ChatPanel() {
 
                     {result && (
                         <div className="results">
+                            <div className="summary-card">
+                                <h3>📋 Diagnostic Summary</h3>
+                                <div className="summary-grid">
+                                    <div className="summary-item">
+                                        <strong>What I checked:</strong>
+                                        <ul>
+                                            {result.summary.whatChecked.map((item, i) => <li key={i}>{item}</li>)}
+                                        </ul>
+                                    </div>
+                                    <div className="summary-item">
+                                        <strong>What I found:</strong>
+                                        <ul>
+                                            {result.summary.whatFound.map((item, i) => <li key={i}>{item}</li>)}
+                                        </ul>
+                                    </div>
+                                </div>
+
+                                <div className="next-steps-box">
+                                    <strong>🚀 Recommended Next Steps:</strong>
+                                    <ul>
+                                        {result.summary.nextSteps.map((step, i) => (
+                                            <li key={i} className="next-step-item">{step}</li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            </div>
+
                             <div className="messages">
-                                <h2>Diagnostic Log</h2>
+                                <h2>Full Diagnostic Log</h2>
                                 {(result.messages.length > 0 ? result.messages : streamingMessages).map((msg, idx) => (
                                     <div key={idx} className="message">
+                                        <div className="message-header">Assistant • {new Date(msg.timestamp).toLocaleTimeString()}</div>
                                         <pre>{msg.content}</pre>
                                     </div>
                                 ))}
