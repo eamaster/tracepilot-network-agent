@@ -3,10 +3,15 @@ main = "src/index.ts"
 compatibility_date = "2023-12-18"
 
 # KV namespace for run storage and caching
-[[kv_namespaces]]
-binding = "KV"
-id = "5dfcea68c478475bba61e9356e63bf8a"
-preview_id = "c6c722aa3a504487a0eaf5437298d310"
+# IMPORTANT: Before deploying, create your KV namespace:
+#   npx wrangler kv:namespace create "KV"
+#   npx wrangler kv:namespace create "KV" --preview
+# Then uncomment and update the IDs below:
+#
+# [[kv_namespaces]]
+# binding = "KV"
+# id = "YOUR_KV_NAMESPACE_ID"
+# preview_id = "YOUR_PREVIEW_KV_NAMESPACE_ID"
 
 # NOTE: Secrets are set via `wrangler secret put <NAME>`
 # Required secrets:
