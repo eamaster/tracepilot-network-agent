@@ -8,10 +8,10 @@ compatibility_date = "2023-12-18"
 #   npx wrangler kv:namespace create "KV" --preview
 # Then uncomment and update the IDs below:
 #
-# [[kv_namespaces]]
-# binding = "KV"
-# id = "YOUR_KV_NAMESPACE_ID"
-# preview_id = "YOUR_PREVIEW_KV_NAMESPACE_ID"
+[[kv_namespaces]]
+binding = "KV"
+id = "YOUR_KV_NAMESPACE_ID"
+preview_id = "YOUR_PREVIEW_KV_NAMESPACE_ID"
 
 # NOTE: Secrets are set via `wrangler secret put <NAME>`
 # Required secrets:
