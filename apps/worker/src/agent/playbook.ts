@@ -298,7 +298,7 @@ function parseTarget(symptom: string): string | null {
  */
 export async function runPlaybookStreaming(
     symptom: string,
-    sessionId: string,
+    _sessionId: string,
     toolRegistry: ToolRegistry,
     env: Env,
     logger: Logger,

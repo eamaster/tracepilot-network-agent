@@ -111,6 +111,7 @@ export async function identityTool(input: ToolInput, env: Env, logger: Logger): 
         logger.info('Identity result from cache', { target });
         return {
             success: true,
+            requiresConfirmation: false,
             evidence: JSON.parse(cached),
             metadata: { duration: 0, cached: true },
         };
@@ -148,6 +149,8 @@ export async function identityTool(input: ToolInput, env: Env, logger: Logger): 
 
     return {
         success: true,
+        requiresConfirmation: false,
         evidence,
+        metadata: { duration: Date.now() - new Date(evidence.timestamp).getTime(), cached: false },
     };
 }

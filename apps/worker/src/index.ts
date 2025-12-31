@@ -181,7 +181,7 @@ export default {
 /**
  * GET /api/health
  */
-async function handleHealth(env: Env, logger: Logger): Promise<Response> {
+async function handleHealth(_env: Env, logger: Logger): Promise<Response> {
     logger.info('Health check');
 
     return new Response(

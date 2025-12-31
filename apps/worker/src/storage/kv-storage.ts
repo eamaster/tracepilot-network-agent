@@ -1,4 +1,3 @@
-import type { Env } from '../env.js';
 import type { Run } from '@tracepilot/shared';
 import { CONFIG } from '@tracepilot/shared';
 
@@ -25,7 +24,7 @@ export class KVStorage implements IStorage {
 
         for (const [key, value] of Object.entries(headers)) {
             const lowerKey = key.toLowerCase();
-            if (CONFIG.SENSITIVE_HEADERS.includes(lowerKey)) {
+            if ((CONFIG.SENSITIVE_HEADERS as readonly string[]).includes(lowerKey)) {
                 redacted[key] = '[REDACTED]';
             } else {
                 redacted[key] = value;

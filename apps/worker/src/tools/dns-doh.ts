@@ -62,6 +62,7 @@ export async function dnsDohTool(input: ToolInput, env: Env, logger: Logger): Pr
         logger.info('DNS result from cache', { target });
         return {
             success: true,
+            requiresConfirmation: false,
             evidence: JSON.parse(cached),
             metadata: { duration: 0, cached: true },
         };
@@ -117,6 +118,8 @@ export async function dnsDohTool(input: ToolInput, env: Env, logger: Logger): Pr
 
     return {
         success: true,
+        requiresConfirmation: false,
         evidence,
+        metadata: { duration: Date.now() - new Date(evidence.timestamp).getTime(), cached: false },
     };
 }

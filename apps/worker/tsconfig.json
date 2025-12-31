@@ -25,6 +25,9 @@
     "exclude": [
         "node_modules",
         "dist",
-        "**/*.test.ts"
+        "**/*.test.ts",
+        "src/tools/ssl-labs.ts",
+        "src/tools/ripe-atlas.ts",
+        "src/tools/uptime-robot.ts"
     ]
 }

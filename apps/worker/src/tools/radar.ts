@@ -27,6 +27,7 @@ export async function radarTool(input: ToolInput, env: Env, logger: Logger): Pro
         logger.info('Radar result from cache', { target });
         return {
             success: true,
+            requiresConfirmation: false,
             evidence: JSON.parse(cached),
             metadata: { duration: 0, cached: true },
         };
@@ -60,6 +61,7 @@ export async function radarTool(input: ToolInput, env: Env, logger: Logger): Pro
             // Provide partial result
             return {
                 success: true,
+                requiresConfirmation: false,
                 evidence: {
                     id: `radar-${Date.now()}`,
                     type: 'radar',
@@ -81,6 +83,7 @@ export async function radarTool(input: ToolInput, env: Env, logger: Logger): Pro
                     notes:
                         'Cloudflare Radar provides internet-wide context only. This does NOT prove the specific site is down. Data used under CC BY-NC 4.0.',
                 },
+                metadata: { duration: Date.now() - new Date().getTime(), cached: false },
             };
         }
 
@@ -123,13 +126,16 @@ export async function radarTool(input: ToolInput, env: Env, logger: Logger): Pro
 
         return {
             success: true,
+            requiresConfirmation: false,
             evidence,
+            metadata: { duration: Date.now() - new Date(evidence.timestamp).getTime(), cached: false },
         };
     } catch (error) {
         logger.error('Radar tool error', { domain, error: String(error) });
 
         return {
             success: false,
+            requiresConfirmation: false,
             error: `Radar API error: ${error}`,
         };
     }

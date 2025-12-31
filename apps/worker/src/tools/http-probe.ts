@@ -2,7 +2,7 @@ import type { Env } from '../env.js';
 import type { ToolInput, ToolOutput, EvidenceCard, HTTPPayload } from '@tracepilot/shared';
 import { CONFIG } from '@tracepilot/shared';
 import { Logger } from '../middleware/logging.js';
-import { validateTarget, resolveDomainSafe, isPrivateIP } from '../security/ssrf.js';
+import { resolveDomainSafe, isPrivateIP } from '../security/ssrf.js';
 import { z } from 'zod';
 
 /**
@@ -14,7 +14,7 @@ const HTTPProbeInputSchema = z.object({
     options: z.object({}).optional(),
 });
 
-export async function httpProbeTool(input: ToolInput, env: Env, logger: Logger): Promise<ToolOutput> {
+export async function httpProbeTool(input: ToolInput, _env: Env, logger: Logger): Promise<ToolOutput> {
     const { target } = HTTPProbeInputSchema.parse(input);
 
     logger.info('Running HTTP probe tool', { target });
@@ -28,6 +28,7 @@ export async function httpProbeTool(input: ToolInput, env: Env, logger: Logger):
     } catch (error) {
         return {
             success: false,
+            requiresConfirmation: false,
             error: `Invalid URL: ${target}`,
         };
     }
@@ -36,6 +37,7 @@ export async function httpProbeTool(input: ToolInput, env: Env, logger: Logger):
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
         return {
             success: false,
+            requiresConfirmation: false,
             error: 'Only HTTP and HTTPS protocols are allowed',
         };
     }
@@ -48,6 +50,7 @@ export async function httpProbeTool(input: ToolInput, env: Env, logger: Logger):
         if (isPrivateIP(hostname)) {
             return {
                 success: false,
+                requiresConfirmation: false,
                 error: 'Target resolves to private IP (blocked by SSRF protection)',
             };
         }
@@ -57,6 +60,7 @@ export async function httpProbeTool(input: ToolInput, env: Env, logger: Logger):
         if (resolved.error) {
             return {
                 success: false,
+                requiresConfirmation: false,
                 error: `DNS resolution failed: ${resolved.error}`,
             };
         }
@@ -82,6 +86,7 @@ export async function httpProbeTool(input: ToolInput, env: Env, logger: Logger):
 
         return {
             success: true, // Not a tool failure, just network unreachable
+            requiresConfirmation: false,
             evidence: {
                 id: `http-${Date.now()}`,
                 type: 'http',
@@ -102,6 +107,7 @@ export async function httpProbeTool(input: ToolInput, env: Env, logger: Logger):
                 confidence: 'low',
                 notes: `Connection failed: ${error}`,
             },
+            metadata: { duration, cached: false },
         };
     }
 
@@ -156,6 +162,8 @@ export async function httpProbeTool(input: ToolInput, env: Env, logger: Logger):
 
     return {
         success: true,
+        requiresConfirmation: false,
         evidence,
+        metadata: { duration: payload.timing!.total, cached: false },
     };
 }

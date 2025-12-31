@@ -29,6 +29,7 @@ export class ToolRegistry {
         if (!tool) {
             return {
                 success: false,
+                requiresConfirmation: false,
                 error: `Tool '${name}' not found`,
             };
         }
@@ -39,6 +40,7 @@ export class ToolRegistry {
             if (!env[secretName]) {
                 return {
                     success: false,
+                    requiresConfirmation: false,
                     error: `Tool '${name}' requires ${tool.definition.requiresSecret} but it's not configured`,
                 };
             }
@@ -50,6 +52,7 @@ export class ToolRegistry {
         } catch (error) {
             return {
                 success: false,
+                requiresConfirmation: false,
                 error: `Invalid input for tool '${name}': ${error}`,
             };
         }
@@ -65,6 +68,7 @@ export class ToolRegistry {
                 metadata: {
                     ...result.metadata,
                     duration,
+                    cached: result.metadata?.cached ?? false,
                 },
             };
         } catch (error) {
@@ -73,8 +77,9 @@ export class ToolRegistry {
 
             return {
                 success: false,
+                requiresConfirmation: false,
                 error: `Tool execution failed: ${error}`,
-                metadata: { duration },
+                metadata: { duration, cached: false },
             };
         }
     }
