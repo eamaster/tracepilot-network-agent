@@ -20,7 +20,7 @@ export const ToolOutputSchema = z.object({
     metadata: z
         .object({
             duration: z.number(), // Execution time in ms
-            cached: z.boolean().default(false),
+            cached: z.boolean().default(false), // Required field with default
             estimatedCost: z.string().optional(), // For Atlas credit estimation
             jobId: z.string().optional(), // For async tools (SSL Labs, Atlas)
             pollState: z

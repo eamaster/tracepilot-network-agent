@@ -1,4 +1,3 @@
-import React from 'react';
 import type { EvidenceCard } from '@tracepilot/shared';
 
 interface EvidencePanelProps {

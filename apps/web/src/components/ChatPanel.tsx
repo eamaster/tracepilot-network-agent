@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { sendChatMessage, getReport, getRun, type ChatResponse } from '../lib/api';
 import { sendChatMessageStreaming } from '../lib/sse-client';
 import type { ChatEvent } from '@tracepilot/shared';
@@ -10,7 +10,7 @@ export function ChatPanel() {
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState<ChatResponse | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [useStreaming, setUseStreaming] = useState(true); // Default to streaming
+    const useStreaming = false; // Disable streaming for MVP
     const [currentRunId, setCurrentRunId] = useState<string | null>(null);
     const [streamingMessages, setStreamingMessages] = useState<Array<{ role: string; content: string; timestamp: string }>>([]);
     const [streamingEvidence, setStreamingEvidence] = useState<any[]>([]);
