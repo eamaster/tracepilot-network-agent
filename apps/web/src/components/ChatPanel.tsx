@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { sendChatMessage, getReport, type ChatResponse } from '../lib/api';
+import { sendChatMessageStreaming } from '../lib/sse-client';
+import type { ChatEvent } from '@tracepilot/shared';
 import { EvidencePanel } from './EvidencePanel';
 
 export function ChatPanel() {
@@ -7,6 +9,10 @@ export function ChatPanel() {
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState<ChatResponse | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [useStreaming, setUseStreaming] = useState(true); // Default to streaming
+    const [currentRunId, setCurrentRunId] = useState<string | null>(null);
+    const [streamingMessages, setStreamingMessages] = useState<Array<{ role: string; content: string; timestamp: string }>>([]);
+    const [streamingEvidence, setStreamingEvidence] = useState<any[]>([]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -18,16 +24,71 @@ export function ChatPanel() {
         setLoading(true);
         setError(null);
         setResult(null);
+        setCurrentRunId(null);
+        setStreamingMessages([]);
+        setStreamingEvidence([]);
 
-        try {
-            const response = await sendChatMessage(symptom);
-            setResult(response);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : 'An error occurred');
-        } finally {
-            setLoading(false);
+        if (useStreaming) {
+            try {
+                // Streaming mode
+                for await (const event of sendChatMessageStreaming(symptom)) {
+                    handleStreamEvent(event);
+                }
+            } catch (err) {
+                // Fallback to JSON mode
+                console.warn('Streaming failed, falling back to JSON', err);
+                try {
+                    const response = await sendChatMessage(symptom);
+                    setResult(response);
+                } catch (jsonErr) {
+                    setError(jsonErr instanceof Error ? jsonErr.message : 'Diagnostics failed');
+                }
+            } finally {
+                setLoading(false);
+            }
+        } else {
+            // Non-streaming mode (existing behavior)
+            try {
+                const response = await sendChatMessage(symptom);
+                setResult(response);
+            } catch (err) {
+                setError(err instanceof Error ? err.message : 'An error occurred');
+            } finally {
+                setLoading(false);
+            }
         }
     };
+
+    function handleStreamEvent(event: ChatEvent) {
+        if (event.type === 'run.started') {
+            // Capture runId immediately
+            setCurrentRunId(event.data.runId);
+        } else if (event.type === 'assistant.delta') {
+            // Append message incrementally
+            setStreamingMessages((prev) => [
+                ...prev,
+                {
+                    role: 'assistant',
+                    content: event.data.text,
+                    timestamp: new Date().toISOString(),
+                },
+            ]);
+        } else if (event.type === 'tool.result') {
+            // Add evidence card
+            setStreamingEvidence((prev) => [...prev, event.data.evidence]);
+        } else if (event.type === 'agent.summary') {
+            // Finalize with summary
+            setResult({
+                runId: currentRunId || 'unknown',
+                messages: streamingMessages,
+                evidence: streamingEvidence,
+                summary: event.data,
+            });
+        } else if (event.type === 'error') {
+            setError(event.data.message);
+        }
+        // agent.needs_confirmation will be handled in Phase 4
+    }
 
     const handleDownloadReport = async () => {
         if (!result) return;
@@ -80,11 +141,25 @@ export function ChatPanel() {
                         </div>
                     )}
 
+                    {/* Show streaming messages in real-time */}
+                    {!result && streamingMessages.length > 0 && (
+                        <div className="results">
+                            <div className="messages">
+                                <h2>Diagnostic Log (Streaming...)</h2>
+                                {streamingMessages.map((msg, idx) => (
+                                    <div key={idx} className="message">
+                                        <pre>{msg.content}</pre>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
                     {result && (
                         <div className="results">
                             <div className="messages">
                                 <h2>Diagnostic Log</h2>
-                                {result.messages.map((msg, idx) => (
+                                {(result.messages.length > 0 ? result.messages : streamingMessages).map((msg, idx) => (
                                     <div key={idx} className="message">
                                         <pre>{msg.content}</pre>
                                     </div>
@@ -103,10 +178,10 @@ export function ChatPanel() {
                     )}
                 </div>
 
-                {/* Right panel: Evidence */}
-                {result && (
+                {/* Right panel: Evidence (streaming or final) */}
+                {(result || streamingEvidence.length > 0) && (
                     <div className="evidence-panel-container">
-                        <EvidencePanel evidence={result.evidence} />
+                        <EvidencePanel evidence={result ? result.evidence : streamingEvidence} />
                     </div>
                 )}
             </div>
