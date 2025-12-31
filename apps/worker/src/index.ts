@@ -13,6 +13,8 @@ import { dnsDohTool } from './tools/dns-doh.js';
 import { identityTool } from './tools/identity.js';
 import { httpProbeTool } from './tools/http-probe.js';
 import { radarTool } from './tools/radar.js';
+import { sslLabsTool } from './tools/ssl-labs.js';
+import { ripeAtlasTool } from './tools/ripe-atlas.js';
 
 // Import agent
 import { runPlaybook, runPlaybookStreaming } from './agent/playbook.js';
@@ -101,6 +103,33 @@ export default {
                 requiresSecret: 'CF_RADAR_TOKEN',
             },
             radarTool
+        );
+
+        // Deep async tools - always register, registry handles availability
+        toolRegistry.register(
+            {
+                name: 'ssl_labs',
+                description: 'TLS/SSL analysis via SSL Labs API (async, requires confirmation)',
+                category: 'deep',
+                inputSchema: z.object({ target: z.string() }),
+                estimatedDuration: 180000, // ~3 minutes
+            },
+            sslLabsTool
+        );
+
+        toolRegistry.register(
+            {
+                name: 'ripe_atlas',
+                description: 'Distributed network measurements via RIPE Atlas (async, requires confirmation)',
+                category: 'deep',
+                inputSchema: z.object({
+                    target: z.string(),
+                    options: z.object({ region: z.string().optional() }).optional(),
+                }),
+                requiresSecret: 'RIPE_ATLAS_KEY',
+                estimatedDuration: 300000, // ~5 minutes
+            },
+            ripeAtlasTool
         );
 
         // Route handler
