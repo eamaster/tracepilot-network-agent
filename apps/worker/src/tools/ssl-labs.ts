@@ -12,7 +12,7 @@ import type { TLSPayload, EvidenceCard } from '@tracepilot/shared';
  * One status check per GET /api/run/:id request
  */
 
-export const sslLabsTool: ToolHandler = async (input, env, logger) => {
+export const sslLabsTool: ToolHandler = async (input, _env, logger) => {
     const host = extractHost(input.target);
 
     if (!host) {
@@ -43,7 +43,7 @@ export const sslLabsTool: ToolHandler = async (input, env, logger) => {
  * Start SSL Labs analysis
  * Returns host (used as job identifier)
  */
-export async function startSSLLabsJob(host: string, env: Env, logger: Logger): Promise<{ host: string }> {
+export async function startSSLLabsJob(host: string, _env: Env, logger: Logger): Promise<{ host: string }> {
     const apiUrl = `https://api.ssllabs.com/api/v3/analyze?host=${encodeURIComponent(host)}&startNew=on&all=done`;
 
     try {
@@ -55,7 +55,7 @@ export async function startSSLLabsJob(host: string, env: Env, logger: Logger): P
             throw new Error(`SSL Labs API error: ${response.status}`);
         }
 
-        const data = await response.json();
+        const data = await response.json() as any;
         logger.info('SSL Labs job started', { host, status: data.status });
 
         return { host }; // Return host, not fabricated jobId
@@ -70,7 +70,7 @@ export async function startSSLLabsJob(host: string, env: Env, logger: Logger): P
  */
 export async function checkSSLLabsStatus(
     host: string,
-    env: Env,
+    _env: Env,
     logger: Logger
 ): Promise<{ status: string; evidence?: EvidenceCard }> {
     const apiUrl = `https://api.ssllabs.com/api/v3/analyze?host=${encodeURIComponent(host)}&all=done`;
@@ -85,7 +85,7 @@ export async function checkSSLLabsStatus(
             return { status: 'failed' };
         }
 
-        const data = await response.json();
+        const data = await response.json() as any;
 
         logger.info('SSL Labs status check', { host, apiStatus: data.status });
 

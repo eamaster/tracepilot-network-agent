@@ -94,7 +94,7 @@ export async function startAtlasMeasurement(
             throw new Error(`RIPE Atlas API error: ${response.status}`);
         }
 
-        const data = await response.json();
+        const data = await response.json() as any;
         const measurementId = String(data.measurements[0]);
 
         logger.info('RIPE Atlas measurement started', { target, measurementId, probes: preset.probes });
@@ -132,7 +132,7 @@ export async function checkAtlasStatus(
             return { status: 'failed' };
         }
 
-        const results = await response.json();
+        const results = await response.json() as any[];
 
         // Check if enough results available (need at least 5 for meaningful stats)
         if (!results || results.length < 5) {
