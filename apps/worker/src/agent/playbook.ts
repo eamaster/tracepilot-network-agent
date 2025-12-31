@@ -268,7 +268,7 @@ export async function runPlaybook(
 /**
  * Parse target (domain, IP, or URL) from symptom text
  */
-function parseTarget(_symptom: string): string | null {
+function parseTarget(symptom: string): string | null {
     // Look for URL pattern
     const urlMatch = symptom.match(/https?:\/\/[^\s]+/i);
     if (urlMatch) {
