@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { sendChatMessage, getReport, type ChatResponse } from '../lib/api';
+import { sendChatMessage, getReport, getRun, type ChatResponse } from '../lib/api';
 import { sendChatMessageStreaming } from '../lib/sse-client';
 import type { ChatEvent } from '@tracepilot/shared';
 import { EvidencePanel } from './EvidencePanel';
+import { ConfirmModal } from './ConfirmModal';
 
 export function ChatPanel() {
     const [symptom, setSymptom] = useState('');
@@ -13,6 +14,14 @@ export function ChatPanel() {
     const [currentRunId, setCurrentRunId] = useState<string | null>(null);
     const [streamingMessages, setStreamingMessages] = useState<Array<{ role: string; content: string; timestamp: string }>>([]);
     const [streamingEvidence, setStreamingEvidence] = useState<any[]>([]);
+
+    // Confirmation modal state
+    const [showConfirmModal, setShowConfirmModal] = useState(false);
+    const [confirmationData, setConfirmationData] = useState<{
+        tools: string[];
+        estimatedCost?: string;
+        reason: string;
+    } | null>(null);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -84,10 +93,17 @@ export function ChatPanel() {
                 evidence: streamingEvidence,
                 summary: event.data,
             });
+        } else if (event.type === 'agent.needs_confirmation') {
+            // Handle deep tool confirmation request
+            setShowConfirmModal(true);
+            setConfirmationData({
+                tools: event.data.tools,
+                estimatedCost: event.data.estimatedCost,
+                reason: event.data.reason,
+            });
         } else if (event.type === 'error') {
             setError(event.data.message);
         }
-        // agent.needs_confirmation will be handled in Phase 4
     }
 
     const handleDownloadReport = async () => {
@@ -107,6 +123,91 @@ export function ChatPanel() {
         } catch (err) {
             alert('Failed to download report');
         }
+    };
+
+    const handleConfirm = async () => {
+        if (!confirmationData || !currentRunId) return;
+
+        setShowConfirmModal(false);
+
+        try {
+            // Send tool-specific confirmation
+            const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8787';
+            const response = await fetch(`${API_BASE_URL}/api/deep/confirm`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    runId: currentRunId,
+                    sessionId: 'web_session',
+                    tools: confirmationData.tools, // Tool-specific confirmation
+                    confirmed: true,
+                }),
+            });
+
+            if (!response.ok) {
+                throw new Error('Confirmation failed');
+            }
+
+            // Start polling for deep test results
+            await pollRunUntilComplete(currentRunId);
+        } catch (err) {
+            setError('Failed to confirm deep tests');
+            setLoading(false);
+        }
+    };
+
+    const handleCancelConfirm = () => {
+        setShowConfirmModal(false);
+        setConfirmationData(null);
+        setLoading(false);
+    };
+
+    const pollRunUntilComplete = async (runId: string) => {
+        const maxPolls = 60; // 5 minutes at 5-second intervals
+        let attempts = 0;
+
+        const interval = setInterval(async () => {
+            attempts++;
+
+            if (attempts > maxPolls) {
+                clearInterval(interval);
+                setError('Deep test timed out after 5 minutes');
+                setLoading(false);
+                return;
+            }
+
+            try {
+                const run = await getRun(runId);
+
+                // Check if all async jobs completed or timed out
+                const allDone =
+                    !run.asyncJobs ||
+                    Object.values(run.asyncJobs).every(
+                        (job: any) =>
+                            job.status === 'completed' ||
+                            job.status === 'timed_out' ||
+                            job.status === 'failed'
+                    );
+
+                if (allDone) {
+                    clearInterval(interval);
+                    setResult({
+                        runId: run.id,
+                        messages: run.messages.length > 0 ? run.messages : streamingMessages,
+                        evidence: run.evidence,
+                        summary: run.summary,
+                    });
+                    setLoading(false);
+                } else {
+                    // Update streaming evidence with any new results
+                    setStreamingEvidence(run.evidence);
+                }
+            } catch (err) {
+                clearInterval(interval);
+                setError('Failed to poll deep test status');
+                setLoading(false);
+            }
+        }, 5000); // Poll every 5 seconds
     };
 
     return (
@@ -192,6 +293,17 @@ export function ChatPanel() {
                 </p>
                 <p>TracePilot is a demo/non-commercial project.</p>
             </footer>
+
+            {/* Confirmation modal for deep tests */}
+            {showConfirmModal && confirmationData && (
+                <ConfirmModal
+                    tools={confirmationData.tools}
+                    estimatedCost={confirmationData.estimatedCost}
+                    reason={confirmationData.reason}
+                    onConfirm={handleConfirm}
+                    onCancel={handleCancelConfirm}
+                />
+            )}
         </div>
     );
 }

@@ -350,3 +350,122 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--primary);
 }
+
+/* Confirmation Modal */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  backdrop-filter: blur(4px);
+}
+
+.modal {
+  background: var(--bg-light);
+  border-radius: 16px;
+  padding: 2rem;
+  max-width: 500px;
+  width: 90%;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  border: 1px solid var(--border);
+}
+
+.modal h2 {
+  margin-bottom: 1rem;
+  font-size: 1.5rem;
+  color: var(--primary);
+}
+
+.modal .reason {
+  margin-bottom: 1.5rem;
+  color: var(--text-dim);
+  line-height: 1.6;
+}
+
+.tool-list {
+  margin-bottom: 1.5rem;
+}
+
+.tool-list h3 {
+  font-size: 1rem;
+  margin-bottom: 0.5rem;
+  color: var(--text);
+}
+
+.tool-list ul {
+  list-style: none;
+  padding-left: 0;
+}
+
+.tool-list li {
+  padding: 0.5rem;
+  background: var(--bg);
+  margin-bottom: 0.5rem;
+  border-radius: 6px;
+  border-left: 3px solid var(--primary);
+}
+
+.cost-estimate {
+  background: rgba(255, 187, 51, 0.1);
+  border: 1px solid var(--warning);
+  padding: 1rem;
+  border-radius: 8px;
+  margin-bottom: 1rem;
+  color: var(--warning);
+  font-size: 0.95rem;
+}
+
+.warning {
+  background: rgba(255, 68, 68, 0.1);
+  border: 1px solid var(--error);
+  padding: 1rem;
+  border-radius: 8px;
+  margin-bottom: 1.5rem;
+  color: var(--error);
+  font-size: 0.9rem;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 1rem;
+  justify-content: flex-end;
+}
+
+.confirm-btn,
+.cancel-btn {
+  padding: 0.75rem 1.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.confirm-btn {
+  background: var(--success);
+  color: white;
+}
+
+.confirm-btn:hover {
+  background: #00a844;
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 200, 81, 0.3);
+}
+
+.cancel-btn {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.cancel-btn:hover {
+  background: var(--border);
+  transform: translateY(-2px);
+}
