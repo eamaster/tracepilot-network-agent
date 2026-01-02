@@ -274,14 +274,46 @@ body {
 }
 
 .results {
-  flex: 1;
-  /* Take available space in chat panel */
+  margin-top: 2rem;
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
-  /* Single scroll for entire results */
-  min-height: 0;
-  /* Important for flexbox scrolling */
+  gap: 0;
+}
+
+/* Left panel tabs */
+.results-tabs {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.5rem;
+  border-bottom: 2px solid var(--border);
+}
+
+.results-tab {
+  padding: 0.6rem 0.9rem;
+  background: var(--bg-lighter);
+  border: 2px solid transparent;
+  border-radius: 8px 8px 0 0;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  flex-shrink: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.results-tab:hover {
+  background: var(--border);
+  border-color: var(--primary);
+}
+
+.results-tab.active {
+  background: var(--bg);
+  border-color: var(--primary);
+  border-bottom-color: var(--bg);
+  position: relative;
+  z-index: 1;
+  margin-bottom: -2px;
 }
 
 .messages {
