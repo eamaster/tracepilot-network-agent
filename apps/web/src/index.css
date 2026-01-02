@@ -167,6 +167,33 @@ body {
     padding: 0.75rem;
   }
 
+  .messages-container,
+  .evidence-panel-container {
+    padding: 1rem;
+  }
+
+  .message {
+    padding: 0.75rem;
+    font-size: 0.9rem;
+  }
+
+  .evidence-card-content {
+    padding: 1rem;
+  }
+
+  .evidence-tabs {
+    flex-wrap: wrap;
+  }
+
+  .evidence-tab {
+    min-width: 80px;
+    padding: 0.5rem 0.75rem;
+  }
+
+  .tab-type {
+    font-size: 0.7rem;
+  }
+
   .chat-form {
     gap: 0.5rem;
     margin-bottom: 0.5rem;
@@ -353,22 +380,74 @@ body {
   font-size: 1.5rem;
 }
 
-.evidence-card {
+/* Evidence panel - Tabbed interface */
+.evidence-tabs {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.5rem;
+  border-bottom: 2px solid var(--border);
+}
+
+.evidence-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.75rem 1rem;
+  background: var(--bg-lighter);
+  border: 2px solid transparent;
+  border-radius: 8px 8px 0 0;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  min-width: 100px;
+  flex-shrink: 0;
+}
+
+.evidence-tab:hover {
+  background: var(--border);
+  border-color: var(--primary);
+}
+
+.evidence-tab.active {
+  background: var(--bg);
+  border-color: var(--primary);
+  border-bottom-color: var(--bg);
+  position: relative;
+  z-index: 1;
+  margin-bottom: -2px;
+}
+
+.tab-type {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.evidence-tab.active .tab-type {
+  color: var(--primary);
+}
+
+.tab-confidence {
+  padding: 0.125rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+/* Active evidence card content */
+.evidence-card-content {
+  padding: 1.5rem;
   background: var(--bg);
   border-radius: 8px;
-  padding: 1.5rem;
-  margin-bottom: 1.5rem;
-  border-left: 4px solid var(--primary);
-  transition: transform 0.2s ease;
+  border: 2px solid var(--border);
 }
 
-.evidence-card:hover {
-  transform: translateX(4px);
-}
-
-.evidence-card h3 {
+.evidence-card-content h3 {
   margin-bottom: 1rem;
   color: var(--primary);
+  font-size: 1.25rem;
 }
 
 .evidence-meta {
