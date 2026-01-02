@@ -75,22 +75,44 @@ body {
   /* Allow grid items to shrink below content size */
 }
 
+/* Tablet and Mobile: Full-page natural scroll */
 @media (max-width: 1024px) {
+
+  /* Remove fixed viewport constraint - allow natural page scrolling */
+  .app {
+    height: auto;
+    /* Was 100vh - now allows content to determine height */
+    overflow: auto;
+    /* Was hidden - now allows page-level scrolling */
+  }
+
   .main-container {
     grid-template-columns: 1fr;
+    /* Stack panels vertically */
+    overflow: visible;
+    /* Was hidden - allow natural flow */
+    height: auto;
+    /* Natural height based on content */
+  }
+
+  /* Both panels use natural heights and scroll with page */
+  .chat-panel,
+  .evidence-panel-container {
+    overflow: visible;
+    /* Was overflow-y: auto - now scrolls with page */
+    height: auto;
+    /* Natural content height */
   }
 }
 
-/* Mobile Responsive Design */
+/* Mobile-specific spacing optimizations */
 @media (max-width: 768px) {
   .header {
     padding: 0.75rem 1rem;
-    /* More compact on mobile */
   }
 
   .header h1 {
     font-size: 1.5rem;
-    /* Smaller title on mobile */
   }
 
   .header p {
@@ -99,79 +121,50 @@ body {
 
   .main-container {
     padding: 1rem;
-    /* Reduced padding on mobile */
     gap: 1rem;
-    /* Reduced gap on mobile */
   }
 
-  .chat-panel {
+  .chat-panel,
+  .evidence-panel-container {
     padding: 1rem;
-    /* Reduced padding for more space */
   }
 
-  /* Optimize form to take less vertical space on mobile */
+  /* Minimize form footprint for more content space */
   .chat-form {
     gap: 0.75rem;
-    /* Reduced from 1rem */
-    margin-bottom: 1rem;
-    /* Reduced from 2rem */
+    margin-bottom: 0.75rem;
   }
 
   .chat-form label {
     font-size: 0.95rem;
-    /* Slightly smaller */
   }
 
   .symptom-input {
     font-size: 1rem;
-    /* Ensure readable input */
     padding: 0.75rem;
-    /* Slightly smaller but still tappable */
   }
 
   .submit-btn {
     padding: 0.875rem 1.5rem;
-    /* Maintain tappable size */
     font-size: 1rem;
-  }
-
-  /* Ensure results section gets maximum available space */
-  .results {
-    flex: 1;
-    min-height: 0;
-    /* Important for proper flexbox behavior */
-  }
-
-  .evidence-panel-container {
-    padding: 1rem;
-    /* Match chat panel */
   }
 }
 
-/* Hide evidence panel on very small screens to give diagnostic summary full height */
+/* Very small screens - compact spacing */
 @media (max-width: 640px) {
-  .evidence-panel-container {
-    display: none;
-    /* Hide on mobile to give full height to diagnostic results */
-  }
-
-  /* Allow chat panel to use full available height */
-  .chat-panel {
-    min-height: 0;
-  }
-
-  /* Add note that evidence is hidden on mobile */
-  .chat-panel::after {
-    content: '💡 Tip: View on a larger screen to see Evidence cards';
-    display: block;
+  .main-container {
     padding: 0.75rem;
-    margin-top: 1rem;
-    background: rgba(0, 102, 255, 0.1);
-    border: 1px solid var(--primary);
-    border-radius: 8px;
-    font-size: 0.85rem;
-    color: var(--text-dim);
-    text-align: center;
+    gap: 0.75rem;
+  }
+
+  .chat-panel,
+  .evidence-panel-container {
+    padding: 0.75rem;
+  }
+
+  .chat-form {
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
   }
 }
 
