@@ -11,13 +11,14 @@ const EnvSchema = z.object({
     ALLOWED_ORIGINS: z.string().min(1),
     CF_RADAR_TOKEN: z.string().min(1),
     IPINFO_TOKEN: z.string().min(1),
-    KV: z.any(), // KV namespace binding
 
     // Optional secrets (graceful degradation)
-    GEMINI_API_KEY: z.string().optional(),
-    RIPE_ATLAS_KEY: z.string().optional(),
-    UPTIMEROBOT_KEY: z.string().optional(),
-    DEBUG_RADAR: z.string().optional(),
+    KV: z.any().optional(), // KV Namespace for caching
+    GEMINI_API_KEY: z.string().optional(), // Optional Gemini API key for future features
+    RIPE_ATLAS_KEY: z.string().optional(), // Optional RIPE Atlas key for deep diagnostics
+    UPTIMEROBOT_KEY: z.string().optional(), // Optional UptimeRobot key for uptime checks
+    DEBUG_RADAR: z.string().optional(), // Enable debug logging for Radar tool (set to "true")
+    URLHAUS_AUTH_KEY: z.string().optional(), // Optional URLhaus API key for threat intelligence
 });
 
 export type Env = z.infer<typeof EnvSchema>;
