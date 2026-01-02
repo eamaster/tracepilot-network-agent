@@ -37,8 +37,8 @@ body {
 
 .header {
   background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
-  padding: 1rem 2rem;
-  /* Reduced from 2rem */
+  padding: 0.5rem 1.5rem;
+  /* Reduced vertical padding significantly */
   text-align: center;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   flex-shrink: 0;
@@ -46,16 +46,21 @@ body {
 }
 
 .header h1 {
-  font-size: 1.75rem;
-  /* Reduced from 2.5rem */
+  font-size: 1.3rem;
+  /* Smaller for compact header */
   font-weight: 700;
-  margin-bottom: 0.25rem;
-  /* Reduced from 0.5rem */
+  margin-bottom: 0.15rem;
+  /* Tighter spacing */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  /* Space between icon and text */
 }
 
 .header p {
-  font-size: 0.95rem;
-  /* Reduced from 1.1rem */
+  font-size: 0.8rem;
+  /* Smaller subtitle */
   opacity: 0.9;
 }
 
