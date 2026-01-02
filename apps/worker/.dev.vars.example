@@ -7,6 +7,22 @@ CF_RADAR_TOKEN=your_cloudflare_radar_token_here
 IPINFO_TOKEN=your_ipinfo_token_here
 ALLOWED_ORIGINS=http://localhost:5173
 
-# Optional secrets (can be left empty for MVP)
+# Optional: RIPE Atlas API key for deep routing diagnostics
+# Get one at: https://atlas.ripe.net/keys/
+# RIPE_ATLAS_KEY=your_ripe_atlas_key_here
+
+# Optional: UptimeRobot API key for uptime monitoring
+# Get one at: https://uptimerobot.com/api/
+# UPTIMEROBOT_KEY=your_uptimerobot_key_here
+
+# Optional: Enable debug logging for Radar tool
+# DEBUG_RADAR=true
+
+# Optional: URLhaus API key for threat intelligence
+# Get one at: https://urlhaus.abuse.ch/api/
+# URLHAUS_AUTH_KEY=your_urlhaus_auth_key_here
+
+# Current optional secrets (can be left empty for MVP)
 RIPE_ATLAS_KEY=
 UPTIMEROBOT_KEY=
+URLHAUS_AUTH_KEY=
