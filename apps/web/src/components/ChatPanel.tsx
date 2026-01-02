@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { sendChatMessage, getReport, getRun, type ChatResponse } from '../lib/api';
 import { sendChatMessageStreaming } from '../lib/sse-client';
 import type { ChatEvent } from '@tracepilot/shared';
-import { EvidencePanel } from './EvidencePanel';
 import { ConfirmModal } from './ConfirmModal';
 
 export function ChatPanel() {
@@ -262,102 +261,160 @@ export function ChatPanel() {
                         </div>
                     )}
 
+                    {/* Unified single panel with all tabs */}
                     {result && (
-                        <div className="results">
-                            {/* Left panel tabs */}
-                            <div className="results-tabs">
+                        <div className="unified-results">
+                            {/* Single tab bar with all tabs */}
+                            <div className="unified-tabs">
+                                {/* System tabs */}
                                 <button
-                                    className={`results-tab ${leftTab === 'summary' ? 'active' : ''}`}
+                                    className={`unified-tab ${leftTab === 'summary' ? 'active' : ''}`}
                                     onClick={() => setLeftTab('summary')}
                                 >
                                     Summary
                                 </button>
                                 <button
-                                    className={`results-tab ${leftTab === 'log' ? 'active' : ''}`}
+                                    className={`unified-tab ${leftTab === 'log' ? 'active' : ''}`}
                                     onClick={() => setLeftTab('log')}
                                 >
                                     Log
                                 </button>
                                 <button
-                                    className={`results-tab ${leftTab === 'actions' ? 'active' : ''}`}
+                                    className={`unified-tab ${leftTab === 'actions' ? 'active' : ''}`}
                                     onClick={() => setLeftTab('actions')}
                                 >
                                     Actions
                                 </button>
+
+                                {/* Evidence tabs */}
+                                {result.evidence.map((card, idx) => (
+                                    <button
+                                        key={card.id}
+                                        className={`unified-tab unified-tab-${card.type} ${leftTab === `evidence-${idx}` ? 'active' : ''
+                                            }`}
+                                        onClick={() => setLeftTab(`evidence-${idx}` as any)}
+                                    >
+                                        <span className="tab-type">{card.type.toUpperCase()}</span>
+                                        <span className={`tab-badge confidence-${card.confidence}`}>
+                                            {card.confidence}
+                                        </span>
+                                    </button>
+                                ))}
                             </div>
 
-                            {/* Summary tab */}
-                            {leftTab === 'summary' && (
-                                <div className="summary-card">
-                                    <h3>📋 Diagnostic Summary</h3>
-                                    <div className="summary-grid">
-                                        <div className="summary-item">
-                                            <strong>What I checked:</strong>
-                                            <ul>
-                                                {result.summary.whatChecked.map((item, i) => (
-                                                    <li key={i}>{item}</li>
-                                                ))}
-                                            </ul>
-                                        </div>
-                                        <div className="summary-item">
-                                            <strong>What I found:</strong>
-                                            <ul>
-                                                {result.summary.whatFound.map((item, i) => (
-                                                    <li key={i}>{item}</li>
-                                                ))}
-                                            </ul>
-                                        </div>
-                                    </div>
-
-                                    <div className="next-steps-box">
-                                        <strong>🚀 Recommended Next Steps:</strong>
-                                        <ul>
-                                            {result.summary.nextSteps.map((step, i) => (
-                                                <li key={i} className="next-step-item">
-                                                    {step}
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* Log tab */}
-                            {leftTab === 'log' && (
-                                <div className="messages">
-                                    <h2>Full Diagnostic Log</h2>
-                                    {(result.messages.length > 0 ? result.messages : streamingMessages).map((msg, idx) => (
-                                        <div key={idx} className="message">
-                                            <div className="message-header">
-                                                Assistant • {new Date(msg.timestamp).toLocaleTimeString()}
+                            {/* Tab content area */}
+                            <div className="unified-content">
+                                {/* Summary tab content */}
+                                {leftTab === 'summary' && (
+                                    <div className="summary-card">
+                                        <h3>📋 Diagnostic Summary</h3>
+                                        <div className="summary-grid">
+                                            <div className="summary-item">
+                                                <strong>What I checked:</strong>
+                                                <ul>
+                                                    {result.summary.whatChecked.map((item, i) => (
+                                                        <li key={i}>{item}</li>
+                                                    ))}
+                                                </ul>
                                             </div>
-                                            <pre>{msg.content}</pre>
+                                            <div className="summary-item">
+                                                <strong>What I found:</strong>
+                                                <ul>
+                                                    {result.summary.whatFound.map((item, i) => (
+                                                        <li key={i}>{item}</li>
+                                                    ))}
+                                                </ul>
+                                            </div>
                                         </div>
-                                    ))}
-                                </div>
-                            )}
 
-                            {/* Actions tab */}
-                            {leftTab === 'actions' && (
-                                <div className="actions">
-                                    <button onClick={handleDownloadReport} className="report-btn">
-                                        📄 Download Report
-                                    </button>
-                                    <button onClick={() => setResult(null)} className="reset-btn">
-                                        🔄 New Diagnostic
-                                    </button>
-                                </div>
-                            )}
+                                        <div className="next-steps-box">
+                                            <strong>🚀 Recommended Next Steps:</strong>
+                                            <ul>
+                                                {result.summary.nextSteps.map((step, i) => (
+                                                    <li key={i} className="next-step-item">
+                                                        {step}
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Log tab content */}
+                                {leftTab === 'log' && (
+                                    <div className="messages">
+                                        <h2>Full Diagnostic Log</h2>
+                                        {(result.messages.length > 0 ? result.messages : streamingMessages).map(
+                                            (msg, idx) => (
+                                                <div key={idx} className="message">
+                                                    <div className="message-header">
+                                                        Assistant • {new Date(msg.timestamp).toLocaleTimeString()}
+                                                    </div>
+                                                    <pre>{msg.content}</pre>
+                                                </div>
+                                            )
+                                        )}
+                                    </div>
+                                )}
+
+                                {/* Actions tab content */}
+                                {leftTab === 'actions' && (
+                                    <div className="actions">
+                                        <h2>Actions</h2>
+                                        <div className="action-buttons">
+                                            <button onClick={handleDownloadReport} className="report-btn">
+                                                📄 Download Report
+                                            </button>
+                                            <button onClick={() => setResult(null)} className="reset-btn">
+                                                🔄 New Diagnostic
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Evidence card content */}
+                                {result.evidence.map((card, idx) => {
+                                    if (leftTab !== `evidence-${idx}`) return null;
+
+                                    return (
+                                        <div key={card.id} className={`evidence-card-content evidence-${card.type}`}>
+                                            <h3>{card.title}</h3>
+
+                                            <div className="evidence-meta">
+                                                <span className={`confidence confidence-${card.confidence}`}>
+                                                    Confidence: {card.confidence.toUpperCase()}
+                                                </span>
+                                                <span className="timestamp">
+                                                    {new Date(card.timestamp).toLocaleTimeString()}
+                                                </span>
+                                            </div>
+
+                                            {card.notes && (
+                                                <div className="evidence-notes">
+                                                    <strong>Notes:</strong> {card.notes}
+                                                </div>
+                                            )}
+
+                                            <div className="evidence-sources">
+                                                <strong>Sources:</strong>
+                                                <ul>
+                                                    {card.sources.map((source: any, sidx: number) => (
+                                                        <li key={sidx}>{source.provider}</li>
+                                                    ))}
+                                                </ul>
+                                            </div>
+
+                                            <details className="evidence-payload" open>
+                                                <summary>View Details</summary>
+                                                <pre>{JSON.stringify(card.payload, null, 2)}</pre>
+                                            </details>
+                                        </div>
+                                    );
+                                })}
+                            </div>
                         </div>
                     )}
                 </div>
-
-                {/* Right panel: Evidence (streaming or final) */}
-                {(result || streamingEvidence.length > 0) && (
-                    <div className="evidence-panel-container">
-                        <EvidencePanel evidence={result ? result.evidence : streamingEvidence} />
-                    </div>
-                )}
             </div>
 
             <footer className="footer">
