@@ -19,27 +19,27 @@ export async function radarTool(input: ToolInput, env: Env, logger: Logger): Pro
 
     logger.info('Running Cloudflare Radar tool', { target });
 
-    // Check cache
-    const cacheKey = `radar:${target}`;
+    // Extract domain from target (if URL) - use parsed domain for cache key consistency
+    let domain = target;
+    try {
+        const url = new URL(target.startsWith('http') ? target : `https://${target}`);
+        domain = url.hostname;
+    } catch {
+        // Use target as-is if not a valid URL
+    }
+
+    // Check cache with versioned key (v2 for cache-busting)
+    const cacheKey = `radar:v2:${domain}`;
     const cached = await env.KV.get(cacheKey);
 
     if (cached) {
-        logger.info('Radar result from cache', { target });
+        logger.info('Radar result from cache', { domain, cacheKey });
         return {
             success: true,
             requiresConfirmation: false,
             evidence: JSON.parse(cached),
             metadata: { duration: 0, cached: true },
         };
-    }
-
-    // Extract domain from target (if URL)
-    let domain = target;
-    try {
-        const url = new URL(target.startsWith('http') ? target : `https://${target}`);
-        domain = url.hostname;
-    } catch {
-        // Use target as-is
     }
 
     // For MVP, we'll query basic domain ranking/stats
