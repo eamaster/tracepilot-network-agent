@@ -12,6 +12,10 @@ export const EvidenceTypeSchema = z.enum([
     'routing',
     'radar',
     'uptime',
+    // New diagnostic tool types (Option A: minimal additions)
+    'ripestat',    // RIPEstat routing/registry context (distinct from 'routing' = RIPE Atlas)
+    'reputation',  // Spamhaus DROP and reputation lists
+    'threat',      // URLhaus malicious URL intelligence
 ]);
 
 export const ConfidenceLevelSchema = z.enum(['low', 'med', 'high']);
@@ -81,6 +85,9 @@ export const IdentityPayloadSchema = z.object({
     prefix: z.string().optional(),
     provenance: z.record(z.string()), // Which provider gave which field
     degraded: z.boolean().optional(), // True if some sources failed
+    // Optional fields for folded tools (Option A)
+    rdap: z.record(z.any()).optional(),      // RDAP registration/allocation context
+    peeringdb: z.record(z.any()).optional(), // PeeringDB network/peering info
 });
 
 // HTTP probe payload schema
@@ -100,6 +107,8 @@ export const HTTPPayloadSchema = z.object({
     potentialBlock: z.boolean().optional(),
     blockReason: z.enum(['bot_protection', 'rate_limited', 'forbidden']).optional(),
     error: z.string().optional(),
+    // Optional field for folded TCP probe tool (Option A)
+    tcpProbe: z.record(z.any()).optional(), // TCP connectivity test results
 });
 
 // TLS payload schema (SSL Labs)
@@ -110,6 +119,9 @@ export const TLSPayloadSchema = z.object({
     grade: z.string().optional(), // SSL Labs grade (A+, A, B, etc.)
     weaknesses: z.array(z.string()).optional(),
     certExpiry: z.string().datetime().optional(),
+    // Optional fields for folded deep TLS tools (Option A)
+    sslLabs: z.record(z.any()).optional(),  // SSL Labs comprehensive assessment
+    ctSearch: z.record(z.any()).optional(), // Certificate Transparency search results
 });
 
 // Routing payload schema (RIPE Atlas)

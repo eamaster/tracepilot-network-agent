@@ -448,12 +448,28 @@ body {
 
 .evidence-payload pre {
   margin-top: 0.5rem;
+  background: var(--bg-darker);
   padding: 1rem;
-  background: var(--bg-lighter);
   border-radius: 4px;
   overflow-x: auto;
   font-size: 0.85rem;
   color: var(--text-dim);
+}
+
+/* Evidence type-specific border colors (Option A: minimal new types) */
+.evidence-ripestat {
+  border-left-color: #ff8c00;
+  /* Orange for routing/registry context */
+}
+
+.evidence-reputation {
+  border-left-color: #dc143c;
+  /* Crimson for reputation lists */
+}
+
+.evidence-threat {
+  border-left-color: #8b0000;
+  /* Dark red for threat intelligence */
 }
 
 /* Mobile optimization for evidence cards */
