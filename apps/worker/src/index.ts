@@ -16,6 +16,14 @@ import { httpProbeTool } from './tools/http-probe.js';
 import { radarTool } from './tools/radar.js';
 import { sslLabsTool } from './tools/ssl-labs.js';
 import { ripeAtlasTool } from './tools/ripe-atlas.js';
+// New diagnostic tools
+import { ripestatTool } from './tools/ripestat.js';
+import { rdapTool } from './tools/rdap.js';
+import { tcpProbeTool } from './tools/tcp-probe.js';
+import { spamhausDropTool } from './tools/spamhaus-drop.js';
+import { urlhausTool } from './tools/urlhaus.js';
+import { ctSearchTool } from './tools/ct-search.js';
+import { peeringdbTool } from './tools/peeringdb.js';
 
 // Import agent
 import { runPlaybook, runPlaybookStreaming } from './agent/playbook.js';
@@ -131,6 +139,77 @@ export default {
                 estimatedDuration: 300000, // ~5 minutes
             },
             ripeAtlasTool
+        );
+
+        // New diagnostic tools (deep diagnostics)
+        toolRegistry.register(
+            {
+                name: 'ripestat',
+                description: 'RIPEstat routing and registry context',
+                category: 'deep',
+                inputSchema: z.object({ target: z.string() }),
+            },
+            ripestatTool
+        );
+
+        toolRegistry.register(
+            {
+                name: 'rdap',
+                description: 'RDAP registration data (WHOIS replacement)',
+                category: 'deep',
+                inputSchema: z.object({ target: z.string() }),
+            },
+            rdapTool
+        );
+
+        toolRegistry.register(
+            {
+                name: 'tcp_probe',
+                description: 'TCP port connectivity test',
+                category: 'deep',
+                inputSchema: z.object({ target: z.string() }),
+            },
+            tcpProbeTool
+        );
+
+        toolRegistry.register(
+            {
+                name: 'spamhaus_drop',
+                description: 'Spamhaus DROP list reputation check',
+                category: 'deep',
+                inputSchema: z.object({ target: z.string() }),
+            },
+            spamhausDropTool
+        );
+
+        toolRegistry.register(
+            {
+                name: 'urlhaus',
+                description: 'URLhaus malicious URL intelligence',
+                category: 'deep',
+                inputSchema: z.object({ target: z.string() }),
+            },
+            urlhausTool
+        );
+
+        toolRegistry.register(
+            {
+                name: 'ct_search',
+                description: 'Certificate Transparency search',
+                category: 'deep',
+                inputSchema: z.object({ target: z.string() }),
+            },
+            ctSearchTool
+        );
+
+        toolRegistry.register(
+            {
+                name: 'peeringdb',
+                description: 'PeeringDB network peering information',
+                category: 'deep',
+                inputSchema: z.object({ asn: z.number() }),
+            },
+            peeringdbTool
         );
 
         // Route handler
