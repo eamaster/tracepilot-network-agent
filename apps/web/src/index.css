@@ -28,19 +28,25 @@ body {
 }
 
 .app {
-  height: 100vh;
+  min-height: 100vh;
+  height: auto;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  /* Prevent page-level scrolling */
+  overflow: visible;
+  background: var(--bg);
 }
 
 .header {
+  position: sticky;
+  top: 0;
+  z-index: 100;
   background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
-  padding: 0.5rem 1.5rem;
-  /* Reduced vertical padding significantly */
-  text-align: center;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  color: white;
+  padding: 0.5rem 2rem;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   flex-shrink: 0;
   /* Don't compress header */
 }
@@ -83,14 +89,7 @@ body {
 /* Tablet and Mobile: Full-page natural scroll */
 @media (max-width: 1024px) {
 
-  /* Remove fixed viewport constraint - allow natural page scrolling */
-  .app {
-    height: auto;
-    /* Was 100vh - now allows content to determine height */
-    overflow: auto;
-    /* Was hidden - now allows page-level scrolling */
-  }
-
+  /* Mobile keeps natural page scroll - no overrides needed */
   .main-container {
     grid-template-columns: 1fr;
     /* Stack panels vertically */
@@ -478,7 +477,7 @@ body {
   display: flex;
   flex-direction: column;
   padding: clamp(1rem, 2vw, 2rem);
-  overflow-y: auto;
+  overflow: visible;
   max-width: none;
   margin: 0;
   width: 100%;
