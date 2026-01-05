@@ -1,5 +1,5 @@
 import type { Env } from '../env.js';
-import type { EvidenceCard, ToolInput } from '@tracepilot/shared';
+import type { EvidenceCard } from '@tracepilot/shared';
 import { Logger } from '../middleware/logging.js';
 import { ToolRegistry } from '../tools/registry.js';
 
@@ -25,7 +25,7 @@ export interface StepContext {
  */
 export async function executeStep(
     toolName: string,
-    input: ToolInput,
+    input: any, // Flexible input - toolRegistry.execute validates via Zod
     context: StepContext,
     toolRegistry: ToolRegistry,
     env: Env,
@@ -118,6 +118,12 @@ export function deriveSummaryFromEvidence(evidence: EvidenceCard[]): {
     for (const card of evidence) {
         const payload = card.payload as any;
 
+        // Generic error/failure detection first
+        if (payload.error) {
+            whatFound.push(`${card.title || card.type}: ${payload.error}`);
+            continue;
+        }
+
         switch (card.type) {
             case 'dns':
                 if (payload.anomalies && payload.anomalies.length > 0) {
@@ -161,6 +167,22 @@ export function deriveSummaryFromEvidence(evidence: EvidenceCard[]): {
             case 'threat':
                 if (payload.malicious) {
                     whatFound.push(`Threat intelligence: Malicious URL detected`);
+                }
+                break;
+
+            default:
+                // Generic fallback for unknown evidence types
+                // Look for common payload keys that indicate findings
+                if (payload.issues && Array.isArray(payload.issues) && payload.issues.length > 0) {
+                    whatFound.push(`${card.title}: ${payload.issues.length} issue(s) found`);
+                } else if (payload.warnings && Array.isArray(payload.warnings) && payload.warnings.length > 0) {
+                    whatFound.push(`${card.title}: ${payload.warnings.length} warning(s)`);
+                } else if (payload.matches && Array.isArray(payload.matches) && payload.matches.length > 0) {
+                    whatFound.push(`${card.title}: ${payload.matches.length} match(es) found`);
+                } else if (payload.findings && Array.isArray(payload.findings) && payload.findings.length > 0) {
+                    whatFound.push(`${card.title}: ${payload.findings.length} finding(s)`);
+                } else if (payload.status && typeof payload.status === 'string') {
+                    whatFound.push(`${card.title}: ${payload.status}`);
                 }
                 break;
         }

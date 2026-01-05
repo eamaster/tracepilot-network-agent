@@ -570,7 +570,7 @@ async function handleDeepConfirm(
                 }
                 // PeeringDB requires ASN
                 else if (toolName === 'peeringdb' && context.asn) {
-                    const result = await executeStep(toolName, { target: run.target, options: { asn: context.asn } }, context, toolRegistry, env, logger, run.evidence, whatChecked);
+                    const result = await executeStep(toolName, { asn: context.asn }, context, toolRegistry, env, logger, run.evidence, whatChecked);
 
 
                     if (result.success) {
@@ -647,6 +647,9 @@ async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, e
 
     // Check for pending async jobs and poll them
     if (run.asyncJobs) {
+        let evidenceAdded = false;
+        let jobStatusChanged = false;
+
         for (const [toolName, job] of Object.entries(run.asyncJobs)) {
             if (job.status === 'pending' || job.status === 'in_progress') {
                 // Perform ONE status check per poll request
@@ -655,15 +658,30 @@ async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, e
                 if (updated.status !== job.status || updated.evidence) {
                     run.asyncJobs[toolName] = updated.job;
                     run.updatedAt = new Date().toISOString();
+                    jobStatusChanged = true;
 
                     // If completed, add evidence to run
                     if (updated.evidence) {
                         run.evidence.push(updated.evidence);
+                        evidenceAdded = true;
                     }
-
-                    await storage.saveRun(runId, run);
                 }
             }
+        }
+
+        // Recompute summary if new evidence was added
+        if (evidenceAdded) {
+            const { deriveSummaryFromEvidence } = await import('./agent/playbook-steps.js');
+            run.summary = deriveSummaryFromEvidence(run.evidence);
+            logger.info('Summary recomputed after async job completion', {
+                runId,
+                evidenceCount: run.evidence.length,
+            });
+        }
+
+        // Save if anything changed
+        if (evidenceAdded || jobStatusChanged) {
+            await storage.saveRun(runId, run);
         }
     }
 
