@@ -804,13 +804,22 @@ async function handleGetReport(runId: string, storage: KVStorage, logger: Logger
         });
     }
 
-    const markdown = generateMarkdownReport(run);
+    try {
+        const markdown = generateMarkdownReport(run);
 
-    return new Response(markdown, {
-        status: 200,
-        headers: {
-            'Content-Type': 'text/markdown',
-            'Content-Disposition': `attachment; filename="tracepilot-report-${runId}.md"`,
-        },
-    });
+        return new Response(markdown, {
+            status: 200,
+            headers: {
+                'Content-Type': 'text/markdown',
+                'Content-Disposition': `attachment; filename="tracepilot-report-${runId}.md"`,
+            },
+        });
+    } catch (err) {
+        const errorMessage = err instanceof Error ? err.message : 'Unknown error';
+        logger.error('Report generation failed', { runId, error: errorMessage });
+        return new Response(JSON.stringify({ error: `Report generation failed: ${errorMessage}` }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+        });
+    }
 }

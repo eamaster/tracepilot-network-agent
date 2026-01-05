@@ -53,7 +53,8 @@ export async function getReport(runId: string): Promise<string> {
     const response = await fetch(`${API_BASE_URL}/api/report/${runId}`);
 
     if (!response.ok) {
-        throw new Error('Failed to fetch report');
+        const text = await response.text().catch(() => '');
+        throw new Error(`Report fetch failed: ${response.status} ${response.statusText} ${text}`);
     }
 
     return await response.text();

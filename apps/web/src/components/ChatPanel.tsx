@@ -131,7 +131,7 @@ export function ChatPanel() {
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
         } catch (err) {
-            alert('Failed to download report');
+            setError(err instanceof Error ? err.message : 'Failed to download report');
         }
     };
 

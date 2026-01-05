@@ -784,6 +784,8 @@ body {
   padding: 2rem;
   max-width: 500px;
   width: 90%;
+  max-height: 90vh;
+  overflow-y: auto;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
   border: 1px solid var(--border);
 }
@@ -813,6 +815,9 @@ body {
 .tool-list ul {
   list-style: none;
   padding-left: 0;
+  max-height: 45vh;
+  overflow-y: auto;
+  padding-right: 0.25rem;
 }
 
 .tool-list li {
