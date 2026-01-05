@@ -330,13 +330,13 @@ export function ChatPanel() {
                                 <button className="chip" onClick={() => handleExampleClick('https://example.com')}>
                                     https://example.com
                                 </button>
-                                <button className="chip" onClick={() => handleExampleClick('site down in Asia')}>
-                                    site down in Asia
+                                <button className="chip" onClick={() => handleExampleClick('google.com slow in Asia')}>
+                                    google.com slow in Asia
                                 </button>
                             </div>
 
                             {/* Capabilities section */}
-                            <details className="capabilities" open>
+                            <details className="capabilities">
                                 <summary>What TracePilot checks</summary>
 
                                 {toolsLoading && (
@@ -429,7 +429,7 @@ export function ChatPanel() {
                             disabled={loading}
                             className="symptom-input"
                         />
-                        <p className="helper-text">Examples: google.com, 1.1.1.1, https://example.com</p>
+                        <p className="helper-text">Enter a domain, IP, or URL. You can add context like "slow in Asia" or "packet loss".</p>
                         <button type="submit" disabled={loading} className="submit-btn">
                             {loading ? 'Diagnosing...' : 'Run Diagnostics'}
                         </button>
