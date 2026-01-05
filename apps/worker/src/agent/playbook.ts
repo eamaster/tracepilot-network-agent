@@ -528,162 +528,134 @@ export async function runPlaybookStreaming(
         return runId;
     }
 
-    // Run diagnostic steps (DNS, Identity, HTTP, Radar)
-    // This is a simplified version - in production, mirror all runPlaybook logic
-    await emitDelta('📡 Step 1: Checking DNS resolution...');
-    whatChecked.push('DNS resolution via Cloudflare and Google DoH');
 
-    try {
-        await emitToolStarted('dns_doh', target);
-        const dnsResult = await toolRegistry.execute('dns_doh', { target }, env, logger);
+    // Initialize step context (same as non-streaming)
+    const context: StepContext = {
+        target,
+        host: extractHost(target),
+    };
 
-        if (dnsResult.success && dnsResult.evidence) {
-            evidence.push(dnsResult.evidence);
-            await emitToolResult(dnsResult.evidence);
+    // Helper: executeStep with SSE events
+    async function executeStepWithSSE(toolName: string, input: any) {
+        await emitToolStarted(toolName, input.target || input.asn);
+        const result = await executeStep(toolName, input, context, toolRegistry, env, logger, evidence, whatChecked);
 
-            const payload = dnsResult.evidence.payload as any;
-            if (payload.anomalies && payload.anomalies.length > 0) {
-                await emitDelta(`⚠️ DNS issues detected: ${payload.anomalies.join(', ')}`);
-                whatFound.push(`DNS problems: ${payload.anomalies.join(', ')}`);
-
-                if (payload.records.length === 0) {
-                    await emitDelta('🛑 Cannot proceed: DNS resolution completely failed.');
-                    whatFound.push('DNS resolution failed - no records found');
-                    nextSteps.push('Check if the domain exists or is expired');
-                    nextSteps.push('Verify DNS configuration with domain registrar');
-
-                    await writer.write(
-                        SSEEncoder.encode({
-                            type: 'agent.summary',
-                            data: { whatChecked, whatFound, nextSteps },
-                        })
-                    );
-                    await writer.close();
-                    return runId;
-                }
-            } else {
-                await emitDelta(`✅ DNS: Found ${payload.records.length} record(s)`);
-                whatFound.push(`DNS resolves correctly with ${payload.records.length} record(s)`);
-            }
-        } else {
-            await emitDelta(`❌ DNS check failed: ${dnsResult.error || 'Unknown error'}`);
-            whatFound.push('DNS check failed');
+        if (result.success && evidence.length > 0) {
+            const latestEvidence = evidence[evidence.length - 1];
+            await emitToolResult(latestEvidence);
         }
-    } catch (error) {
-        logger.error('DNS tool exception', { error: String(error) });
-        await emitDelta(`❌ DNS check exception: ${error}`);
-        whatFound.push('DNS tool error');
+
+        return result;
     }
 
-    // Step 2: IP/ASN Identity
-    await emitDelta('🌍 Step 2: Identifying IP and network ownership...');
-    whatChecked.push('IP geolocation and ASN mapping (IPInfo, Team Cymru, RIPEstat)');
+    // Step 1: DNS
+    await emitDelta('📡 Step 1: Checking DNS resolution...');
+    const dnsResult = await executeStepWithSSE('dns_doh', { target });
 
-    const dnsEvidence = evidence.find((e) => e.type === 'dns');
-    const firstARecord = dnsEvidence?.payload?.records?.find((r: any) => r.type === 'A');
-    const ip = firstARecord?.value;
+    if (dnsResult.success) {
+        const dnsEvidence = evidence.find((e) => e.type === 'dns');
+        const payload = dnsEvidence?.payload as any;
 
-    if (ip) {
-        try {
-            await emitToolStarted('identity', ip);
-            const identityResult = await toolRegistry.execute('identity', { target: ip }, env, logger);
+        if (payload && payload.anomalies && payload.anomalies.length > 0) {
+            await emitDelta(`⚠️ DNS issues detected: ${payload.anomalies.join(', ')}`);
+            whatFound.push(`DNS problems: ${payload.anomalies.join(', ')}`);
 
-            if (identityResult.success && identityResult.evidence) {
-                evidence.push(identityResult.evidence);
-                await emitToolResult(identityResult.evidence);
+            if (payload.records.length === 0) {
+                await emitDelta('🛑 Cannot proceed: DNS resolution completely failed.');
+                nextSteps.push('Check if the domain exists or is expired');
+                nextSteps.push('Verify DNS configuration with domain registrar');
 
-                const payload = identityResult.evidence.payload as any;
-                const location = payload.geo?.city ? `${payload.geo.city}, ${payload.geo.country}` : payload.geo?.country || 'Unknown';
-                const asn = payload.asn?.name || payload.asn?.number || 'Unknown';
-
-                await emitDelta(`✅ IP Identity: ${ip} → ${location} (ASN: ${asn})`);
-                whatFound.push(`IP ${ip} located in ${location}, operated by ${asn}`);
-
-                if (payload.degraded) {
-                    await emitDelta('⚠️ Note: Some identity sources unavailable (Team Cymru soft-fail)');
-                }
-            } else {
-                await emitDelta(`⚠️ IP identity check failed: ${identityResult.error || 'Unknown error'}`);
+                await writer.write(
+                    SSEEncoder.encode({
+                        type: 'agent.summary',
+                        data: { whatChecked, whatFound, nextSteps },
+                    })
+                );
+                await writer.close();
+                return runId;
             }
-        } catch (error) {
-            logger.error('Identity tool exception', { error: String(error) });
-            await emitDelta(`❌ Identity check exception: ${error}`);
+        } else if (payload && payload.records) {
+            await emitDelta(`✅ DNS: Found ${payload.records.length} record(s)`);
+            whatFound.push(`DNS resolves correctly with ${payload.records.length} record(s)`);
         }
     } else {
-        await emitDelta('⚠️ No A record found, skipping IP identity check');
+        await emitDelta(`❌ DNS check failed: ${dnsResult.error}`);
     }
 
-    // Step 3: HTTP Probe
-    await emitDelta('🌐 Step 3: Probing HTTP/HTTPS connectivity...');
-    whatChecked.push('HTTP/HTTPS reachability and response');
+    // Step 2: Identity
+    await emitDelta('🌍 Step 2: Identifying IP and network ownership...');
 
-    try {
-        await emitToolStarted('http_probe', target);
-        const httpResult = await toolRegistry.execute('http_probe', { target }, env, logger);
+    if (context.ip) {
+        const identityResult = await executeStepWithSSE('identity', { target: context.ip });
 
-        if (httpResult.success && httpResult.evidence) {
-            evidence.push(httpResult.evidence);
-            await emitToolResult(httpResult.evidence);
+        if (identityResult.success) {
+            const identityEvidence = evidence.find((e) => e.type === 'identity');
+            const payload = identityEvidence?.payload as any;
 
-            const payload = httpResult.evidence.payload as any;
+            if (payload) {
+                const location = payload.geo?.city
+                    ? `${payload.geo.city}, ${payload.geo.country}`
+                    : payload.geo?.country || 'Unknown';
+                const asn = payload.asn?.name || payload.asn?.number || 'Unknown';
 
-            if (payload.error) {
-                await emitDelta(`❌ HTTP probe failed: ${payload.error}`);
-                whatFound.push(`Site unreachable: ${payload.error}`);
-            } else {
-                const status = payload.status;
-                const timing = payload.timing?.total;
+                await emitDelta(`✅ IP Identity: ${context.ip} → ${location} (ASN: ${asn})`);
+                whatFound.push(`IP ${context.ip} located in ${location}, operated by ${asn}`);
 
-                // Bot-block detection with explicit whatFound
-                if (payload.potentialBlock) {
-                    const redirectInfo = payload.redirectChain ? ` (redirect to ${payload.redirectChain.join(' → ')})` : '';
-                    const reasonMap: Record<string, string> = {
-                        bot_protection: 'CAPTCHA/bot protection',
-                        rate_limited: 'rate limiting',
-                        forbidden: 'access forbidden'
-                    };
-                    const reasonText = payload.blockReason ? reasonMap[payload.blockReason] || payload.blockReason : 'potential block';
-                    whatFound.push(`Bot protection detected: ${reasonText}${redirectInfo}`);
-                }
-
-                await emitDelta(`✅ HTTP: ${status} ${payload.statusText} (${timing}ms)`);
-                whatFound.push(`Site responding with HTTP ${status} in ${timing}ms`);
-
-                if (status >= 400 && status < 600) {
-                    whatFound.push(`HTTP error status: ${status}`);
-                }
-
-                if (payload.redirectChain) {
-                    await emitDelta(`🔀 Redirect detected: ${payload.redirectChain.join(' → ')}`);
-                    if (payload.potentialBlock) {
-                        await emitDelta('⚠️ Note: Redirect suggests automated bot or CAPTCHA protection');
-                    }
+                if (payload.degraded) {
+                    await emitDelta('⚠️ Note: Some identity data sources unavailable (degraded mode)');
                 }
             }
         } else {
-            await emitDelta(`❌ HTTP probe failed: ${httpResult.error || 'Unknown error'}`);
-            whatFound.push('HTTP probe failed');
+            await emitDelta(`❌ Identity check failed: ${identityResult.error}`);
         }
-    } catch (error) {
-        logger.error('HTTP probe exception', { error: String(error) });
-        await emitDelta(`❌ HTTP probe exception: ${error}`);
-        whatFound.push('HTTP tool error');
+    } else {
+        await emitDelta('ℹ️ Skipping identity check (no IP found in DNS)');
     }
 
-    // Step 4: Cloudflare Radar context
+    // Step 3: HTTP
+    await emitDelta('🌐 Step 3: Probing HTTP/HTTPS connectivity...');
+    const httpResult = await executeStepWithSSE('http_probe', { target });
+
+    if (httpResult.success) {
+        const httpEvidence = evidence.find((e) => e.type === 'http');
+        const payload = httpEvidence?.payload as any;
+
+        if (payload) {
+            const status = payload.status || 0;
+            const timing = payload.timing?.total || 0;
+
+            await emitDelta(`✅ HTTP: ${status} in ${timing}ms`);
+            whatFound.push(`Site responding with HTTP ${status} (${timing}ms)`);
+
+            if (status >= 400 && status < 600) {
+                whatFound.push(`HTTP error status: ${status}`);
+                if (status >= 500) {
+                    nextSteps.push('Investigate server-side logs and application health');
+                } else if (status === 403 || status === 429) {
+                    nextSteps.push('Check for IP-based blocking or rate-limiting on the server');
+                }
+            }
+
+            if (payload.redirectChain) {
+                await emitDelta(`🔀 Redirect detected: ${payload.redirectChain.join(' → ')}`);
+                if (payload.potentialBlock) {
+                    await emitDelta('⚠️ Note: Redirect suggests automated bot or CAPTCHA protection');
+                }
+            }
+        }
+    } else {
+        await emitDelta(`❌ HTTP probe failed: ${httpResult.error}`);
+    }
+
+    // Step 4: Radar
     await emitDelta('📊 Step 4: Checking Cloudflare Radar for internet-wide context...');
-    whatChecked.push('Cloudflare Radar domain ranking and context');
+    const radarResult = await executeStepWithSSE('radar', { target });
 
-    try {
-        await emitToolStarted('radar', target);
-        const radarResult = await toolRegistry.execute('radar', { target }, env, logger);
+    if (radarResult.success) {
+        const radarEvidence = evidence.find((e) => e.type === 'radar');
+        const payload = radarEvidence?.payload as any;
 
-        if (radarResult.success && radarResult.evidence) {
-            evidence.push(radarResult.evidence);
-            await emitToolResult(radarResult.evidence);
-
-            const payload = radarResult.evidence.payload as any;
-
+        if (payload) {
             if (payload.ranking) {
                 await emitDelta(`📈 Radar: Domain ranked #${payload.ranking.global} globally`);
                 whatFound.push(`Domain popularity: Top ${payload.ranking.global}`);
@@ -694,25 +666,20 @@ export async function runPlaybookStreaming(
             if (payload.categories && payload.categories.length > 0) {
                 await emitDelta(`🏷️ Categories: ${payload.categories.join(', ')}`);
             }
-        } else {
-            await emitDelta(`⚠️ Radar check failed: ${radarResult.error || 'No data available'}`);
         }
-    } catch (error) {
-        logger.error('Radar tool exception', { error: String(error) });
-        await emitDelta(`⚠️ Radar check exception: ${error}`);
+    } else {
+        await emitDelta(`⚠️ Radar check failed: ${radarResult.error || 'No data available'}`);
     }
 
-    // Generate summary using shared helper functions
+    // Generate summary (same as non-streaming)
     await emitDelta('\n📋 Summary:');
     await emitDelta(`What I checked: ${whatChecked.join(', ')}`);
     await emitDelta(`What I found: ${whatFound.join('; ')}`);
 
-    // Derive signals and compute intelligent next steps (same logic as JSON mode)
     const signals = deriveSignalsFromEvidence(evidence);
     const computedNextSteps = computeNextSteps(signals);
     nextSteps.push(...computedNextSteps);
 
-    // Add contextual message for healthy sites
     if (!signals.dnsHadIssues && !signals.httpHadError && !signals.httpPotentialBlock) {
         await emitDelta('✅ Basic diagnostics indicate a healthy site path.');
         if (signals.radarHadRank) {
@@ -721,6 +688,7 @@ export async function runPlaybookStreaming(
     }
 
     await emitDelta(`\nNext steps: ${nextSteps.join('; ')}`);
+
 
     // Save run to KV before emitting summary
     const run = {

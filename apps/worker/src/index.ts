@@ -227,7 +227,7 @@ export default {
 
                 response = await handleChat(request, env, logger, toolRegistry, storage);
             } else if (path === '/api/deep/confirm' && request.method === 'POST') {
-                response = await handleDeepConfirm(request, env, storage, logger);
+                response = await handleDeepConfirm(request, env, storage, logger, toolRegistry);
             } else if (path.startsWith('/api/run/') && request.method === 'GET') {
                 const runId = path.split('/')[3];
                 response = await handleGetRun(runId, storage, logger, env);
@@ -416,16 +416,23 @@ async function handleDeepConfirm(
     request: Request,
     env: Env,
     storage: KVStorage,
-    logger: Logger
+    logger: Logger,
+    toolRegistry: ToolRegistry
 ): Promise<Response> {
     try {
         const body = await request.json();
-        const confirmRequest = ConfirmationRequestSchema.parse(body);
+        const confirmRequest = z
+            .object({
+                runId: z.string(),
+                confirmed: z.boolean(),
+                tools: z.array(z.string()),
+            })
+            .parse(body);
 
-        logger.info('Deep confirmation request', {
+        logger.info('Deep tools confirm request', {
             runId: confirmRequest.runId,
-            tools: confirmRequest.tools,
             confirmed: confirmRequest.confirmed,
+            tools: confirmRequest.tools,
         });
 
         const run = await storage.getRun(confirmRequest.runId);
@@ -473,14 +480,49 @@ async function handleDeepConfirm(
             );
         }
 
-        // Create asyncJobs for confirmed tools
+        // Import shared execution utilities
+        const { executeStep, extractHost, deriveSummaryFromEvidence } = await import('./agent/playbook-steps.js');
+        type StepContext = import('./agent/playbook-steps.js').StepContext;
+
+        // Initialize context from existing evidence
+        const context: StepContext = {
+            target: run.target,
+            host: extractHost(run.target),
+        };
+
+        // Extract IP and ASN from existing evidence for prerequisite tools
+        const dnsEvidence = run.evidence.find((e) => e.type === 'dns');
+        if (dnsEvidence) {
+            const firstARecord = (dnsEvidence.payload as any)?.records?.find((r: any) => r.type === 'A');
+            if (firstARecord) {
+                context.ip = firstARecord.value;
+            }
+        }
+
+        const identityEvidence = run.evidence.find((e) => e.type === 'identity');
+        if (identityEvidence) {
+            const payload = identityEvidence.payload as any;
+            if (payload.asn) {
+                context.asn = typeof payload.asn === 'object' ? payload.asn.number : payload.asn;
+            }
+        }
+
+        // Initialize tracking
         run.confirmedTools = run.confirmedTools || {};
         run.asyncJobs = run.asyncJobs || {};
+
+        const whatChecked: string[] = [];
+        const immediateToolsExecuted: string[] = [];
+
+        // Define immediate vs async tools
+        const immediateDeepTools = ['rdap', 'tcp_probe', 'spamhaus_drop', 'urlhaus', 'ct_search', 'ripestat'];
+        const asyncTools = ['ssl_labs', 'ripe_atlas'];
 
         for (const toolName of confirmRequest.tools) {
             run.confirmedTools[toolName] = true;
 
             try {
+                // Async jobs (existing behavior)
                 if (toolName === 'ssl_labs') {
                     const { startSSLLabsJob } = await import('./tools/ssl-labs.js');
                     const host = extractHost(run.target);
@@ -494,13 +536,13 @@ async function handleDeepConfirm(
                             lastChecked: new Date().toISOString(),
                             status: 'pending',
                             startedAt: new Date().toISOString(),
-                            host: jobHost, // Host-based tracking
+                            host: jobHost,
                             target: run.target,
                         };
                     }
                 } else if (toolName === 'ripe_atlas') {
                     const { startAtlasMeasurement } = await import('./tools/ripe-atlas.js');
-                    const region = 'global-lite'; // Default region
+                    const region = 'global-lite';
 
                     const { measurementId } = await startAtlasMeasurement(run.target, region, env, logger);
 
@@ -510,29 +552,68 @@ async function handleDeepConfirm(
                         lastChecked: new Date().toISOString(),
                         status: 'pending',
                         startedAt: new Date().toISOString(),
-                        measurementId, // MeasurementId-based tracking
+                        measurementId,
                         target: run.target,
                     };
                 }
+                // Immediate deep tools (new behavior)
+                else if (immediateDeepTools.includes(toolName)) {
+                    const input = { target: context.host || run.target };
+                    const result = await executeStep(toolName, input, context, toolRegistry, env, logger, run.evidence, whatChecked);
+
+                    if (result.success) {
+                        immediateToolsExecuted.push(toolName);
+                        logger.info(`Immediate deep tool executed: ${toolName}`, { runId: confirmRequest.runId });
+                    } else {
+                        logger.warn(`Immediate deep tool failed: ${toolName}`, { error: result.error });
+                    }
+                }
+                // PeeringDB requires ASN
+                else if (toolName === 'peeringdb' && context.asn) {
+                    const result = await executeStep(toolName, { asn: context.asn }, context, toolRegistry, env, logger, run.evidence, whatChecked);
+
+                    if (result.success) {
+                        immediateToolsExecuted.push(toolName);
+                        logger.info(`PeeringDB executed with ASN ${context.asn}`, { runId: confirmRequest.runId });
+                    } else {
+                        logger.warn('PeeringDB failed', { error: result.error });
+                    }
+                }
             } catch (error) {
-                logger.error(`Failed to start ${toolName} job`, { error: String(error) });
-                run.asyncJobs[toolName] = {
-                    tool: toolName,
-                    attempts: 0,
-                    lastChecked: new Date().toISOString(),
-                    status: 'failed',
-                    startedAt: new Date().toISOString(),
-                    target: run.target,
-                };
+                logger.error(`Failed to execute ${toolName}`, { error: String(error) });
+                if (asyncTools.includes(toolName)) {
+                    run.asyncJobs[toolName] = {
+                        tool: toolName,
+                        attempts: 0,
+                        lastChecked: new Date().toISOString(),
+                        status: 'failed',
+                        startedAt: new Date().toISOString(),
+                        target: run.target,
+                    };
+                }
             }
+        }
+
+        // Recompute summary using evidence-driven approach if immediate tools executed
+        if (immediateToolsExecuted.length > 0) {
+            run.summary = deriveSummaryFromEvidence(run.evidence);
+            logger.info('Summary recomputed after immediate deep tools', {
+                runId: confirmRequest.runId,
+                toolsExecuted: immediateToolsExecuted,
+                evidenceCount: run.evidence.length,
+            });
         }
 
         run.updatedAt = new Date().toISOString();
         await storage.saveRun(confirmRequest.runId, run);
 
-        logger.info('Deep tools started', { runId: confirmRequest.runId, jobs: Object.keys(run.asyncJobs) });
+        logger.info('Deep tools processed', {
+            runId: confirmRequest.runId,
+            asyncJobs: Object.keys(run.asyncJobs),
+            immediateTools: immediateToolsExecuted,
+        });
 
-        return new Response(JSON.stringify({ success: true }), {
+        return new Response(JSON.stringify({ success: true, immediateToolsExecuted }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
         });
