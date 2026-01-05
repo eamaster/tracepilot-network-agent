@@ -120,7 +120,9 @@ export function ChatPanel() {
         if (!result) return;
 
         try {
-            const markdown = await getReport(result.runId);
+            const runId = currentRunId || (result as any).runId || (result as any).id;
+            if (!runId) throw new Error('Missing runId for report download');
+            const markdown = await getReport(runId);
             const blob = new Blob([markdown], { type: 'text/markdown' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -160,7 +162,12 @@ export function ChatPanel() {
 
             // Immediately refresh to show synchronous deep tool results
             const updatedRun = await getRun(currentRunId);
-            setResult(updatedRun);
+            setResult({
+                runId: updatedRun.id,
+                messages: updatedRun.messages ?? [],
+                evidence: updatedRun.evidence ?? [],
+                summary: updatedRun.summary ?? { whatChecked: [], whatFound: [], nextSteps: [] },
+            });
 
             // Start polling for async deep test results (SSL Labs, RIPE Atlas)
             await pollRunUntilComplete(currentRunId);
