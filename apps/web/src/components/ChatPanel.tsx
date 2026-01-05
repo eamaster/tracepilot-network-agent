@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { sendChatMessage, getReport, getRun, type ChatResponse } from '../lib/api';
+import { useState, useEffect, useRef } from 'react';
+import { sendChatMessage, getReport, getRun, getTools, type ChatResponse, type ToolMeta } from '../lib/api';
 import { sendChatMessageStreaming } from '../lib/sse-client';
 import type { ChatEvent } from '@tracepilot/shared';
 import { ConfirmModal } from './ConfirmModal';
@@ -15,6 +15,12 @@ export function ChatPanel() {
     const [streamingEvidence, setStreamingEvidence] = useState<any[]>([]);
     const [deepToolsLoading, setDeepToolsLoading] = useState(false);
 
+    // Onboarding state
+    const [tools, setTools] = useState<ToolMeta[]>([]);
+    const [toolsLoading, setToolsLoading] = useState(true);
+    const [toolsError, setToolsError] = useState<string | null>(null);
+    const inputRef = useRef<HTMLInputElement>(null);
+
     // Confirmation modal state
     const [showConfirmModal, setShowConfirmModal] = useState(false);
     const [confirmationData, setConfirmationData] = useState<{
@@ -26,6 +32,31 @@ export function ChatPanel() {
     // Left panel tab state
     type LeftTab = 'summary' | 'log' | 'actions';
     const [leftTab, setLeftTab] = useState<LeftTab>('summary');
+
+    // Fetch tools on mount
+    useEffect(() => {
+        getTools()
+            .then(setTools)
+            .catch((err) => setToolsError(err instanceof Error ? err.message : 'Failed to load capabilities'))
+            .finally(() => setToolsLoading(false));
+    }, []);
+
+    // Handle example chip click
+    const handleExampleClick = (example: string) => {
+        setSymptom(example);
+        inputRef.current?.focus();
+    };
+
+    // Helper to format duration from ms
+    const formatDuration = (ms: number): string => {
+        const seconds = Math.floor(ms / 1000);
+        const minutes = Math.floor(seconds / 60);
+        if (minutes > 0) {
+            const remainingSeconds = seconds % 60;
+            return remainingSeconds > 0 ? `~${minutes}m ${remainingSeconds}s` : `~${minutes}m`;
+        }
+        return `~${seconds}s`;
+    };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -280,17 +311,125 @@ export function ChatPanel() {
             <div className="main-container">
                 {/* Left panel: Chat */}
                 <div className="chat-panel">
+                    {/* Onboarding section */}
+                    {!result && (
+                        <div className="onboarding">
+                            <div className="onboarding-hero">
+                                <h2>Diagnose domain, IP, or URL in one run</h2>
+                                <p>Produces a summary + evidence tabs, with optional deep diagnostics.</p>
+                            </div>
+
+                            {/* Example chips */}
+                            <div className="example-chips">
+                                <button className="chip" onClick={() => handleExampleClick('google.com')}>
+                                    google.com
+                                </button>
+                                <button className="chip" onClick={() => handleExampleClick('1.1.1.1')}>
+                                    1.1.1.1
+                                </button>
+                                <button className="chip" onClick={() => handleExampleClick('https://example.com')}>
+                                    https://example.com
+                                </button>
+                                <button className="chip" onClick={() => handleExampleClick('site down in Asia')}>
+                                    site down in Asia
+                                </button>
+                            </div>
+
+                            {/* Capabilities section */}
+                            <details className="capabilities" open>
+                                <summary>What TracePilot checks</summary>
+
+                                {toolsLoading && (
+                                    <div className="capabilities-loading">Loading available diagnostics...</div>
+                                )}
+
+                                {toolsError && (
+                                    <div className="capabilities-error">
+                                        <p>Failed to load capabilities: {toolsError}</p>
+                                        <button
+                                            className="retry-btn"
+                                            onClick={() => {
+                                                setToolsLoading(true);
+                                                setToolsError(null);
+                                                getTools()
+                                                    .then(setTools)
+                                                    .catch((err) => setToolsError(err instanceof Error ? err.message : 'Failed to load'))
+                                                    .finally(() => setToolsLoading(false));
+                                            }}
+                                        >
+                                            Retry
+                                        </button>
+                                    </div>
+                                )}
+
+                                {!toolsLoading && !toolsError && (
+                                    <>
+                                        {/* Default checks */}
+                                        <div className="tool-category">
+                                            <h4>Default checks</h4>
+                                            <div className="tool-list">
+                                                {tools.filter(t => t.category === 'default').map(tool => (
+                                                    <div key={tool.name} className="tool-item">
+                                                        <div className="tool-description">{tool.description}</div>
+                                                        <div className="tool-meta">
+                                                            <code>Tool ID: {tool.name}</code>
+                                                            {tool.estimatedDuration && (
+                                                                <span className="badge badge-duration">
+                                                                    {formatDuration(tool.estimatedDuration)}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+
+                                        {/* Deep diagnostics */}
+                                        {tools.filter(t => t.category === 'deep').length > 0 && (
+                                            <div className="tool-category">
+                                                <h4>Deep diagnostics</h4>
+                                                <div className="tool-list">
+                                                    {tools.filter(t => t.category === 'deep').map(tool => (
+                                                        <div key={tool.name} className="tool-item">
+                                                            <div className="tool-description">{tool.description}</div>
+                                                            <div className="tool-meta">
+                                                                <code>Tool ID: {tool.name}</code>
+                                                                {tool.requiresSecret && (
+                                                                    <span className="badge badge-key">Requires key</span>
+                                                                )}
+                                                                {tool.estimatedDuration && (
+                                                                    <span className="badge badge-duration">
+                                                                        {formatDuration(tool.estimatedDuration)}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                                <p className="deep-note">
+                                                    Deep diagnostics may require confirmation and optional API keys.
+                                                </p>
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                            </details>
+                        </div>
+                    )}
+
                     <form onSubmit={handleSubmit} className="chat-form">
-                        <label htmlFor="symptom">Describe your network issue:</label>
+                        <label htmlFor="symptom">Target (domain, IP, or URL)</label>
                         <input
                             id="symptom"
+                            ref={inputRef}
                             type="text"
                             value={symptom}
                             onChange={(e) => setSymptom(e.target.value)}
-                            placeholder="e.g., google.com not resolving, site down, slow in Asia"
+                            placeholder="Enter a domain, IP, or URL…"
                             disabled={loading}
                             className="symptom-input"
                         />
+                        <p className="helper-text">Examples: google.com, 1.1.1.1, https://example.com</p>
                         <button type="submit" disabled={loading} className="submit-btn">
                             {loading ? 'Diagnosing...' : 'Run Diagnostics'}
                         </button>

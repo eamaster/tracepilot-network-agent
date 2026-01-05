@@ -268,7 +268,244 @@ body {
   cursor: not-allowed;
 }
 
+/* Onboarding section */
+.onboarding {
+  background: var(--bg-light);
+  border-radius: 12px;
+  padding: 2rem;
+  margin-bottom: 2rem;
+  border: 1px solid var(--border);
+}
+
+.onboarding-hero h2 {
+  font-size: 1.5rem;
+  margin-bottom: 0.5rem;
+  color: var(--text);
+}
+
+.onboarding-hero p {
+  color: var(--text-dim);
+  margin-bottom: 1.5rem;
+  font-size: 1rem;
+}
+
+/* Example chips */
+.example-chips {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.5rem;
+}
+
+.onboarding .chip {
+  padding: 0.5rem 1rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  color: var(--text);
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.onboarding .chip:hover {
+  background: var(--bg-lighter);
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+/* Capabilities section */
+.capabilities {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 0;
+}
+
+.capabilities summary {
+  padding: 1rem;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--primary);
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  transition: background 0.2s ease;
+}
+
+.capabilities summary::-webkit-details-marker {
+  display: none;
+}
+
+.capabilities summary::before {
+  content: '▶';
+  margin-right: 0.5rem;
+  transition: transform 0.2s ease;
+  font-size: 0.8rem;
+}
+
+.capabilities[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.capabilities summary:hover {
+  background: var(--bg-lighter);
+}
+
+.capabilities-loading,
+.capabilities-error {
+  padding: 1rem;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.capabilities-error p {
+  margin-bottom: 0.5rem;
+  color: var(--error);
+}
+
+.capabilities .retry-btn {
+  padding: 0.5rem 1rem;
+  background: var(--primary);
+  color: white;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.9rem;
+  transition: all 0.2s ease;
+}
+
+.capabilities .retry-btn:hover {
+  background: var(--primary-dark);
+}
+
+/* Tool categories */
+.tool-category {
+  padding: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.tool-category:first-of-type {
+  border-top: none;
+}
+
+.tool-category h4 {
+  font-size: 1rem;
+  margin-bottom: 0.75rem;
+  color: var(--text);
+}
+
+/* Tool list */
+.tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.tool-item {
+  background: var(--bg-lighter);
+  padding: 0.75rem;
+  border-radius: 6px;
+  border-left: 3px solid var(--primary);
+}
+
+.tool-description {
+  color: var(--text);
+  font-size: 0.9rem;
+  margin-bottom: 0.5rem;
+  line-height: 1.4;
+}
+
+.tool-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.tool-meta code {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  background: var(--bg);
+  padding: 0.125rem 0.5rem;
+  border-radius: 4px;
+  font-family: 'Courier New', monospace;
+}
+
+/* Badges */
+.badge {
+  padding: 0.125rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.badge-key {
+  background: rgba(255, 187, 51, 0.2);
+  color: var(--warning);
+  border: 1px solid var(--warning);
+}
+
+.badge-duration {
+  background: rgba(0, 102, 255, 0.1);
+  color: var(--primary);
+  border: 1px solid var(--primary);
+}
+
+/* Deep note */
+.deep-note {
+  margin-top: 0.75rem;
+  padding: 0.5rem;
+  background: rgba(255, 187, 51, 0.1);
+  border-left: 3px solid var(--warning);
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  border-radius: 4px;
+}
+
+/* Helper text */
+.helper-text {
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  margin-top: -0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+/* Mobile responsiveness for onboarding */
+@media (max-width: 768px) {
+  .onboarding {
+    padding: 1.5rem;
+    margin-bottom: 1.5rem;
+  }
+
+  .onboarding-hero h2 {
+    font-size: 1.3rem;
+  }
+
+  .example-chips {
+    gap: 0.4rem;
+  }
+
+  .onboarding .chip {
+    font-size: 0.85rem;
+    padding: 0.4rem 0.8rem;
+  }
+
+  .tool-list {
+    max-height: 250px;
+  }
+
+  .tool-category {
+    padding: 0.75rem;
+  }
+}
+
 .error-box {
+
   background: rgba(255, 68, 68, 0.1);
   border: 1px solid var(--error);
   border-radius: 8px;

@@ -19,6 +19,18 @@ export interface ChatResponse {
     };
 }
 
+/**
+ * Tool metadata (subset of ToolDefinition returned by /api/tools)
+ * /api/tools does not return inputSchema, so we use a narrower type
+ */
+export interface ToolMeta {
+    name: string;
+    description: string;
+    category: 'default' | 'deep';
+    estimatedDuration?: number;
+    requiresSecret?: string;
+}
+
 export async function sendChatMessage(symptom: string): Promise<ChatResponse> {
     const response = await fetch(`${API_BASE_URL}/api/chat`, {
         method: 'POST',
@@ -58,4 +70,16 @@ export async function getReport(runId: string): Promise<string> {
     }
 
     return await response.text();
+}
+
+export async function getTools(): Promise<ToolMeta[]> {
+    const response = await fetch(`${API_BASE_URL}/api/tools`);
+
+    if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        throw new Error(`Tools fetch failed: ${response.status} ${response.statusText} ${text}`);
+    }
+
+    const data = await response.json();
+    return data.tools || [];
 }
