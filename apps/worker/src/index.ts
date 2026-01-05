@@ -5,7 +5,7 @@ import { rateLimitMiddleware } from './middleware/rate-limit.js';
 import { Logger, generateRequestId } from './middleware/logging.js';
 import { KVStorage } from './storage/kv-storage.js';
 import { ToolRegistry } from './tools/registry.js';
-import { ChatRequestSchema, ConfirmationRequestSchema } from '@tracepilot/shared';
+import { ChatRequestSchema } from '@tracepilot/shared';
 import { z } from 'zod';
 import { validateTarget } from './security/ssrf.js';
 
@@ -570,7 +570,8 @@ async function handleDeepConfirm(
                 }
                 // PeeringDB requires ASN
                 else if (toolName === 'peeringdb' && context.asn) {
-                    const result = await executeStep(toolName, { asn: context.asn }, context, toolRegistry, env, logger, run.evidence, whatChecked);
+                    const result = await executeStep(toolName, { target: run.target, options: { asn: context.asn } }, context, toolRegistry, env, logger, run.evidence, whatChecked);
+
 
                     if (result.success) {
                         immediateToolsExecuted.push(toolName);
@@ -626,22 +627,6 @@ async function handleDeepConfirm(
                 headers: { 'Content-Type': 'application/json' },
             }
         );
-    }
-}
-
-/**
- * Extract hostname from target (domain or URL)
- */
-function extractHost(target: string): string | null {
-    try {
-        const url = new URL(target.startsWith('http') ? target : `https://${target}`);
-        return url.hostname;
-    } catch {
-        // Try as raw domain
-        if (/^[a-z0-9][\w\-\.]+[a-z0-9]$/i.test(target)) {
-            return target;
-        }
-        return null;
     }
 }
 
