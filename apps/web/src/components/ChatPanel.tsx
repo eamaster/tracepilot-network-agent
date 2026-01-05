@@ -13,6 +13,7 @@ export function ChatPanel() {
     const [currentRunId, setCurrentRunId] = useState<string | null>(null);
     const [streamingMessages, setStreamingMessages] = useState<Array<{ role: string; content: string; timestamp: string }>>([]);
     const [streamingEvidence, setStreamingEvidence] = useState<any[]>([]);
+    const [deepToolsLoading, setDeepToolsLoading] = useState(false);
 
     // Confirmation modal state
     const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -64,6 +65,10 @@ export function ChatPanel() {
             try {
                 const response = await sendChatMessage(symptom);
                 setResult(response);
+                // Store runId for deep diagnostics
+                if (response.runId) {
+                    setCurrentRunId(response.runId);
+                }
             } catch (err) {
                 setError(err instanceof Error ? err.message : 'An error occurred');
             } finally {
@@ -153,7 +158,11 @@ export function ChatPanel() {
                 throw new Error('Confirmation failed');
             }
 
-            // Start polling for deep test results
+            // Immediately refresh to show synchronous deep tool results
+            const updatedRun = await getRun(currentRunId);
+            setResult(updatedRun);
+
+            // Start polling for async deep test results (SSL Labs, RIPE Atlas)
             await pollRunUntilComplete(currentRunId);
         } catch (err) {
             setError('Failed to confirm deep tests');
@@ -213,6 +222,45 @@ export function ChatPanel() {
                 setLoading(false);
             }
         }, 5000); // Poll every 5 seconds
+    };
+
+    // Handle Run Deep Diagnostics button click
+    const handleDeepDiagnostics = async () => {
+        if (!currentRunId) return;
+
+        setDeepToolsLoading(true);
+
+        try {
+            // Fetch available deep tools from worker
+            const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8787';
+            const response = await fetch(`${API_BASE_URL}/api/tools`);
+
+            if (!response.ok) {
+                throw new Error('Failed to fetch tools');
+            }
+
+            const { tools } = await response.json();
+
+            // Filter to deep tools only
+            const deepTools = tools.filter((t: any) => t.category === 'deep');
+
+            if (deepTools.length === 0) {
+                setError('No deep diagnostic tools available');
+                setDeepToolsLoading(false);
+                return;
+            }
+
+            // Show confirmation modal with deep tools
+            setConfirmationData({
+                tools: deepTools.map((t: any) => t.name),
+                reason: 'Run additional deep diagnostics to gather more evidence about the network issue.',
+            });
+            setShowConfirmModal(true);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Failed to load deep tools');
+        } finally {
+            setDeepToolsLoading(false);
+        }
     };
 
     return (
@@ -368,6 +416,15 @@ export function ChatPanel() {
                                             <button onClick={() => setResult(null)} className="reset-btn">
                                                 🔄 New Diagnostic
                                             </button>
+                                            {currentRunId && (
+                                                <button
+                                                    onClick={handleDeepDiagnostics}
+                                                    disabled={deepToolsLoading || loading}
+                                                    className="deep-btn"
+                                                >
+                                                    {deepToolsLoading ? '⏳ Loading...' : '🔍 Run Deep Diagnostics'}
+                                                </button>
+                                            )}
                                         </div>
                                     </div>
                                 )}

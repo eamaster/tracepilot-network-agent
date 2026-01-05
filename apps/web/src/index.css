@@ -451,7 +451,8 @@ body {
 }
 
 .report-btn,
-.reset-btn {
+.reset-btn,
+.deep-btn {
   padding: 0.75rem 1.5rem;
   font-size: 0.95rem;
   font-weight: 600;
@@ -470,6 +471,16 @@ body {
   background: var(--bg-lighter);
   color: var(--text);
   border: 1px solid var(--border);
+}
+
+.deep-btn {
+  background: var(--primary);
+  color: white;
+}
+
+.deep-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .main-container {

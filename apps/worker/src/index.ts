@@ -228,6 +228,8 @@ export default {
                 response = await handleChat(request, env, logger, toolRegistry, storage);
             } else if (path === '/api/deep/confirm' && request.method === 'POST') {
                 response = await handleDeepConfirm(request, env, storage, logger, toolRegistry);
+            } else if (path === '/api/tools' && request.method === 'GET') {
+                response = await handleGetTools(toolRegistry);
             } else if (path.startsWith('/api/run/') && request.method === 'GET') {
                 const runId = path.split('/')[3];
                 response = await handleGetRun(runId, storage, logger, env);
@@ -275,6 +277,25 @@ async function handleHealth(_env: Env, logger: Logger): Promise<Response> {
             headers: { 'Content-Type': 'application/json' },
         }
     );
+}
+
+/**
+ * GET /api/tools
+ * Returns available diagnostic tools (for UI discovery)
+ */
+async function handleGetTools(toolRegistry: ToolRegistry): Promise<Response> {
+    const tools = toolRegistry.getAllDefinitions().map(def => ({
+        name: def.name,
+        description: def.description,
+        category: def.category,
+        requiresSecret: def.requiresSecret,
+        estimatedDuration: def.estimatedDuration,
+    }));
+
+    return new Response(JSON.stringify({ tools }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+    });
 }
 
 /**
