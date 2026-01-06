@@ -11,6 +11,7 @@ export const CONFIG = {
         RADAR: 30 * 60, // 30 minutes
         UPTIME_ROBOT: 10 * 60, // 10 minutes
         RUN_STORAGE: 7 * 24 * 60 * 60, // 7 days
+        SESSION: 24 * 60 * 60, // 24 hours (agent conversation sessions)
     },
 
     // Rate limiting

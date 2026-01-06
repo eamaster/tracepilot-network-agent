@@ -6,11 +6,27 @@ import { CONFIG } from '@tracepilot/shared';
  * Implemented with KV, can be swapped to D1 later
  */
 
+export interface Session {
+    sessionId: string;
+    createdAt: string;
+    updatedAt: string;
+    conversationHistory: Array<{
+        role: 'user' | 'assistant';
+        content: string;
+        timestamp: string;
+    }>;
+    currentRunId?: string; // Link to active run if any
+    evidence: any[]; // Cumulative evidence across conversation (EvidenceCard[])
+}
+
 export interface IStorage {
     saveRun(runId: string, run: Run): Promise<void>;
     getRun(runId: string): Promise<Run | null>;
     updateRun(runId: string, updates: Partial<Run>): Promise<void>;
     listRuns(limit?: number): Promise<Run[]>;
+    // Session management
+    getSession(sessionId: string): Promise<Session | null>;
+    saveSession(sessionId: string, session: Session): Promise<void>;
 }
 
 /**
@@ -88,5 +104,25 @@ export class KVStorage implements IStorage {
         }
 
         return runs.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    }
+
+    async getSession(sessionId: string): Promise<Session | null> {
+        const key = `session:${sessionId}`;
+        const data = await this.kv.get(key);
+
+        if (!data) {
+            return null;
+        }
+
+        return JSON.parse(data);
+    }
+
+    async saveSession(sessionId: string, session: Session): Promise<void> {
+        const key = `session:${sessionId}`;
+
+        // Session data doesn't need redaction (no sensitive headers)
+        await this.kv.put(key, JSON.stringify(session), {
+            expirationTtl: CONFIG.CACHE_TTL.SESSION,
+        });
     }
 }

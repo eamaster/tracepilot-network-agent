@@ -1,8 +1,8 @@
 /**
- * API client for TracePilot Worker
+ * API client for worker endpoints
  */
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8787';
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8787';
 
 export interface ChatResponse {
     runId: string;
@@ -82,4 +82,40 @@ export async function getTools(): Promise<ToolMeta[]> {
 
     const data = await response.json();
     return data.tools || [];
+}
+
+/**
+ * Send agent mode message (multi-turn conversation)
+ */
+export async function sendAgentMessage(params: {
+    sessionId: string;
+    message: string;
+    runId?: string;
+    confirmedTools?: string[];
+}): Promise<{
+    sessionId: string;
+    response: string;
+    evidence?: any[];
+    needsConfirmation?: {
+        tools: string[];
+        reason: string;
+    };
+}> {
+    const response = await fetch(`${API_BASE_URL}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            mode: 'agent',
+            sessionId: params.sessionId,
+            message: params.message,
+            runId: params.runId,
+            confirmedTools: params.confirmedTools,
+        }),
+    });
+
+    if (!response.ok) {
+        throw new Error(`Agent request failed: ${response.statusText}`);
+    }
+
+    return await response.json();
 }

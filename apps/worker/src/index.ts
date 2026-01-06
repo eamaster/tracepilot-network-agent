@@ -14,8 +14,8 @@ import { dnsDohTool } from './tools/dns-doh.js';
 import { identityTool } from './tools/identity.js';
 import { httpProbeTool } from './tools/http-probe.js';
 import { radarTool } from './tools/radar.js';
-import { sslLabsTool } from './tools/ssl-labs.js';
-import { ripeAtlasTool } from './tools/ripe-atlas.js';
+import { sslLabsTool, startSSLLabsJob, checkSSLLabsStatus } from './tools/ssl-labs.js';
+import { ripeAtlasTool, startAtlasMeasurement, checkAtlasStatus } from './tools/ripe-atlas.js';
 // New diagnostic tools
 import { ripestatTool } from './tools/ripestat.js';
 import { rdapTool } from './tools/rdap.js';
@@ -25,9 +25,12 @@ import { urlhausTool } from './tools/urlhaus.js';
 import { ctSearchTool } from './tools/ct-search.js';
 import { peeringdbTool } from './tools/peeringdb.js';
 
-// Import agent
+// Import playbook agent
 import { runPlaybook, runPlaybookStreaming } from './agent/playbook.js';
 import { generateMarkdownReport } from './agent/report.js';
+
+// Import new agent mode
+import { runAgentTurn, runAgentTurnStreaming } from './agent/agent.js';
 
 // Import SSE utilities
 import { SSEEncoder, createSSEStream } from './utils/sse.js';
@@ -123,7 +126,16 @@ export default {
                 inputSchema: z.object({ target: z.string() }),
                 estimatedDuration: 180000, // ~3 minutes
             },
-            sslLabsTool
+            sslLabsTool,
+            {
+                // Async job adapter wrapper
+                start: async (input: any, env: Env, logger: Logger) => {
+                    return await startSSLLabsJob(input.target, env, logger);
+                },
+                check: async (jobInfo: any, env: Env, logger: Logger) => {
+                    return await checkSSLLabsStatus(jobInfo.host, env, logger);
+                },
+            }
         );
 
         toolRegistry.register(
@@ -138,7 +150,17 @@ export default {
                 requiresSecret: 'RIPE_ATLAS_KEY',
                 estimatedDuration: 300000, // ~5 minutes
             },
-            ripeAtlasTool
+            ripeAtlasTool,
+            {
+                // Async job adapter wrapper
+                start: async (input: any, env: Env, logger: Logger) => {
+                    const region = input.options?.region || 'global-lite';
+                    return await startAtlasMeasurement(input.target, region, env, logger);
+                },
+                check: async (jobInfo: any, env: Env, logger: Logger) => {
+                    return await checkAtlasStatus(jobInfo.measurementId, env, logger);
+                },
+            }
         );
 
         // New diagnostic tools (deep diagnostics)
@@ -312,24 +334,41 @@ async function handleChat(
     const body = await request.json();
     const chatRequest = ChatRequestSchema.parse(body);
 
-    logger.info('Chat request', { symptom: chatRequest.symptom, mode: chatRequest.mode });
+    logger.info('Chat request', { mode: chatRequest.mode });
 
     // Detect streaming request
     const url = new URL(request.url);
     const wantsStreaming =
         request.headers.get('Accept')?.includes('text/event-stream') || url.searchParams.get('stream') === '1';
 
-    if (wantsStreaming) {
-        return handleChatStreaming(chatRequest, env, logger, toolRegistry, storage);
+    // Route by mode (discriminated union)
+    if (chatRequest.mode === 'playbook') {
+        // Existing playbook mode
+        if (wantsStreaming) {
+            return handlePlaybookStreaming(chatRequest, env, logger, toolRegistry, storage);
+        } else {
+            return handlePlaybookJSON(chatRequest, env, logger, toolRegistry, storage);
+        }
+    } else if (chatRequest.mode === 'agent') {
+        // New agent mode
+        if (wantsStreaming) {
+            return handleAgentStreaming(chatRequest, env, logger, toolRegistry, storage);
+        } else {
+            return handleAgentJSON(chatRequest, env, logger, toolRegistry, storage);
+        }
     } else {
-        return handleChatJSON(chatRequest, env, logger, toolRegistry, storage);
+        // Fallback for unknown modes
+        return new Response(JSON.stringify({ error: 'Invalid mode' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' },
+        });
     }
 }
 
 /**
- * JSON mode (existing behavior)
+ * Playbook mode - JSON response (existing behavior)
  */
-async function handleChatJSON(
+async function handlePlaybookJSON(
     chatRequest: any,
     env: Env,
     logger: Logger,
@@ -383,9 +422,9 @@ async function handleChatJSON(
 }
 
 /**
- * SSE streaming mode (new)
+ * Playbook mode - SSE streaming (existing behavior)
  */
-async function handleChatStreaming(
+async function handlePlaybookStreaming(
     chatRequest: any,
     env: Env,
     logger: Logger,
@@ -423,6 +462,76 @@ async function handleChatStreaming(
             'Content-Type': 'text/event-stream',
             'Cache-Control': 'no-cache',
             'Connection': 'keep-alive',
+        },
+    });
+}
+
+/**
+ * Agent mode - JSON response
+ */
+async function handleAgentJSON(
+    chatRequest: Extract<z.infer<typeof ChatRequestSchema>, { mode: 'agent' }>,
+    env: Env,
+    logger: Logger,
+    toolRegistry: ToolRegistry,
+    storage: KVStorage
+): Promise<Response> {
+    const result = await runAgentTurn({
+        sessionId: chatRequest.sessionId,
+        message: chatRequest.message,
+        runId: chatRequest.runId,
+        confirmedTools: chatRequest.confirmedTools,
+        env,
+        toolRegistry,
+        storage,
+        logger,
+    });
+
+    return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+    });
+}
+
+/**
+ * Agent mode - SSE streaming
+ */
+async function handleAgentStreaming(
+    chatRequest: Extract<z.infer<typeof ChatRequestSchema>, { mode: 'agent' }>,
+    env: Env,
+    logger: Logger,
+    toolRegistry: ToolRegistry,
+    storage: KVStorage
+): Promise<Response> {
+    const { readable, writer } = createSSEStream();
+
+    // Run agent turn in background
+    (async () => {
+        try {
+            await runAgentTurnStreaming(
+                {
+                    sessionId: chatRequest.sessionId,
+                    message: chatRequest.message,
+                    runId: chatRequest.runId,
+                    confirmedTools: chatRequest.confirmedTools,
+                    env,
+                    toolRegistry,
+                    storage,
+                    logger,
+                },
+                writer
+            );
+        } catch (error) {
+            logger.error('Agent streaming failed', { error: String(error) });
+            await writer.close();
+        }
+    })();
+
+    return new Response(readable, {
+        headers: {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
         },
     });
 }

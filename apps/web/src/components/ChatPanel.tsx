@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { sendChatMessage, getReport, getRun, getTools, type ChatResponse, type ToolMeta } from '../lib/api';
-import { sendChatMessageStreaming } from '../lib/sse-client';
+import { sendChatMessageStreaming, sendAgentMessageStreaming } from '../lib/sse-client';
 import type { ChatEvent } from '@tracepilot/shared';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -14,6 +14,12 @@ export function ChatPanel() {
     const [streamingMessages, setStreamingMessages] = useState<Array<{ role: string; content: string; timestamp: string }>>([]);
     const [streamingEvidence, setStreamingEvidence] = useState<any[]>([]);
     const [deepToolsLoading, setDeepToolsLoading] = useState(false);
+
+    // Agent mode state (multi-turn conversation)
+    const [sessionId] = useState<string>(() => `session_${Date.now()}`);
+    const [conversationHistory, setConversationHistory] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
+    const [followUpMessage, setFollowUpMessage] = useState('');
+    const [agentLoading, setAgentLoading] = useState(false);
 
     // Onboarding state
     const [tools, setTools] = useState<ToolMeta[]>([]);
@@ -298,6 +304,67 @@ export function ChatPanel() {
             setError(err instanceof Error ? err.message : 'Failed to load deep tools');
         } finally {
             setDeepToolsLoading(false);
+        }
+    };
+
+    /**
+     * Handle follow-up message submission (agent mode)
+     */
+    const handleFollowUpSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!followUpMessage.trim() || agentLoading) return;
+
+        const userMessage = followUpMessage.trim();
+        setFollowUpMessage('');
+        setAgentLoading(true);
+        setError(null);
+
+        // Add user message to conversation history
+        setConversationHistory((prev) => [...prev, { role: 'user', content: userMessage }]);
+
+        try {
+            // Stream agent response
+            const events = sendAgentMessageStreaming({
+                sessionId,
+                message: userMessage,
+                runId: currentRunId || undefined,
+            });
+
+            let assistantResponse = '';
+
+            for await (const event of events) {
+                if (event.type === 'assistant.delta') {
+                    assistantResponse += event.data.text;
+                } else if (event.type === 'tool.result') {
+                    // Add new evidence
+                    setStreamingEvidence((prev) => [...prev, event.data.evidence]);
+                    if (result) {
+                        setResult({
+                            ...result,
+                            evidence: [...result.evidence, event.data.evidence],
+                        });
+                    }
+                } else if (event.type === 'agent.needs_confirmation') {
+                    // Handle deep tool confirmation
+                    setShowConfirmModal(true);
+                    setConfirmationData({
+                        tools: event.data.tools,
+                        estimatedCost: event.data.estimatedCost,
+                        reason: event.data.reason,
+                    });
+                } else if (event.type === 'error') {
+                    setError(event.data.message);
+                }
+            }
+
+            // Add assistant response to conversation history
+            if (assistantResponse) {
+                setConversationHistory((prev) => [...prev, { role: 'assistant', content: assistantResponse }]);
+            }
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Agent request failed');
+        } finally {
+            setAgentLoading(false);
         }
     };
 
@@ -619,6 +686,35 @@ export function ChatPanel() {
                     )}
                 </div>
             </div>
+
+            {/* Multi-turn conversation UI (agent mode) */}
+            {result && conversationHistory.length > 0 && (
+                <div className="chat-transcript">
+                    <h3 style={{ marginBottom: '0.5rem', fontSize: '1.1rem' }}>Conversation</h3>
+                    {conversationHistory.map((msg, idx) => (
+                        <div key={idx} className={`message-bubble ${msg.role}`}>
+                            {msg.content}
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            {/* Follow-up input (shown after initial results) */}
+            {result && (
+                <form onSubmit={handleFollowUpSubmit} className="follow-up-container">
+                    <input
+                        type="text"
+                        value={followUpMessage}
+                        onChange={(e) => setFollowUpMessage(e.target.value)}
+                        placeholder="Ask a follow-up or request deeper checks..."
+                        className="follow-up-input"
+                        disabled={agentLoading}
+                    />
+                    <button type="submit" className="follow-up-btn" disabled={agentLoading || !followUpMessage.trim()}>
+                        {agentLoading ? 'Thinking...' : 'Send'}
+                    </button>
+                </form>
+            )}
 
             <footer className="footer">
                 <p>

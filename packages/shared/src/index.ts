@@ -37,8 +37,8 @@ export { ToolInputSchema, ToolOutputSchema, ToolCallSchema, ToolDefinitionSchema
 export type { ToolInput, ToolOutput, ToolCall, ToolDefinition } from './schemas/tool.js';
 
 // API schemas
-export { ChatRequestSchema, ChatEventSchema, RunSchema, ConfirmationRequestSchema } from './schemas/api.js';
-export type { ChatRequest, ChatEvent, Run, ConfirmationRequest } from './schemas/api.js';
+export { ChatRequestSchema, ChatEventSchema, RunSchema, ConfirmationRequestSchema, AgentPlanSchema } from './schemas/api.js';
+export type { ChatRequest, ChatEvent, Run, ConfirmationRequest, AgentPlan } from './schemas/api.js';
 
 // Normalizers
 export { normalizeDNSResponses } from './normalizers/dns.js';

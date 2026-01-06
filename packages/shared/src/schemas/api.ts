@@ -5,18 +5,29 @@ import { EvidenceCardSchema } from './evidence.js';
  * API request/response schemas for Worker endpoints
  */
 
-// Chat request
-export const ChatRequestSchema = z.object({
-    symptom: z.string().min(1).max(500),
-    sessionId: z.string().optional(),
-    mode: z.enum(['playbook', 'llm']).default('playbook'),
-    options: z
-        .object({
-            dnsRecordTypes: z.array(z.string()).optional(),
-            atlasRegion: z.string().optional(),
-        })
-        .optional(),
-});
+// Chat request (discriminated union for clean mode separation)
+export const ChatRequestSchema = z.discriminatedUnion('mode', [
+    // Playbook mode (existing behavior)
+    z.object({
+        mode: z.literal('playbook'),
+        symptom: z.string().min(1).max(500),
+        sessionId: z.string().optional(),
+        options: z
+            .object({
+                dnsRecordTypes: z.array(z.string()).optional(),
+                atlasRegion: z.string().optional(),
+            })
+            .optional(),
+    }),
+    // Agent mode (new - multi-turn conversation)
+    z.object({
+        mode: z.literal('agent'),
+        sessionId: z.string(), // Required for agent mode
+        message: z.string().min(1).max(1000),
+        runId: z.string().optional(), // For continuing an existing run
+        confirmedTools: z.array(z.string()).optional(), // Deep tool confirmation (Option A)
+    }),
+]);
 
 // Chat SSE events
 export const ChatEventSchema = z.discriminatedUnion('type', [
@@ -55,6 +66,28 @@ export const ChatEventSchema = z.discriminatedUnion('type', [
     z.object({
         type: z.literal('error'),
         data: z.object({ message: z.string(), code: z.string().optional() }),
+    }),
+]);
+
+// Agent plan schema (LLM output for agent mode)
+export const AgentPlanSchema = z.discriminatedUnion('action', [
+    z.object({
+        action: z.literal('assistant_response'),
+        content: z.string(),
+    }),
+    z.object({
+        action: z.literal('tool_requests'),
+        tools: z.array(
+            z.object({
+                toolName: z.string(),
+                input: z.record(z.any()),
+                reasoning: z.string().optional(),
+            })
+        ),
+    }),
+    z.object({
+        action: z.literal('needs_clarification'),
+        question: z.string(),
     }),
 ]);
 
@@ -122,3 +155,4 @@ export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 export type ChatEvent = z.infer<typeof ChatEventSchema>;
 export type Run = z.infer<typeof RunSchema>;
 export type ConfirmationRequest = z.infer<typeof ConfirmationRequestSchema>;
+export type AgentPlan = z.infer<typeof AgentPlanSchema>;
