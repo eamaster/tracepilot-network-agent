@@ -405,6 +405,35 @@ async function handlePlaybookJSON(
 
     await storage.saveRun(result.runId, run);
 
+    // Seed session for agent mode if sessionId provided
+    if (chatRequest.sessionId && chatRequest.sessionId !== 'anonymous') {
+        const now = new Date().toISOString();
+        const session = {
+            sessionId: chatRequest.sessionId,
+            createdAt: now,
+            updatedAt: now,
+            conversationHistory: [
+                {
+                    role: 'user' as const,
+                    content: chatRequest.symptom,
+                    timestamp: now,
+                },
+                {
+                    role: 'assistant' as const,
+                    content: result.summary ?
+                        `Analyzed ${result.target || chatRequest.symptom}. ${result.summary.whatFound.join(' ')}` :
+                        'Analysis complete.',
+                    timestamp: now,
+                },
+            ],
+            currentRunId: result.runId,
+            target: result.target,
+            evidence: result.evidence,
+        };
+        await storage.saveSession(chatRequest.sessionId, session);
+        logger.info('Session seeded from playbook', { sessionId: chatRequest.sessionId, runId: result.runId });
+    }
+
     logger.info('Run completed', { runId: result.runId, evidenceCount: result.evidence.length });
 
     return new Response(

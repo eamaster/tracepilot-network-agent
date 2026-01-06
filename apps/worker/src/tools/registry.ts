@@ -1,5 +1,5 @@
 import type { Env } from '../env.js';
-import type { ToolInput, ToolOutput, ToolDefinition } from '@tracepilot/shared';
+import type { ToolInput, ToolOutput, ToolDefinition, EvidenceCard } from '@tracepilot/shared';
 import { Logger } from '../middleware/logging.js';
 
 /**
@@ -26,7 +26,7 @@ export interface AsyncJobAdapter {
      */
     check: (jobIdentifier: any, env: Env, logger: Logger) => Promise<{
         status: string;
-        evidence?: any; // EvidenceCard if completed
+        evidence?: EvidenceCard;
     }>;
 }
 

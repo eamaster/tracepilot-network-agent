@@ -7,7 +7,8 @@ CF_RADAR_TOKEN=your_cloudflare_radar_token_here
 IPINFO_TOKEN=your_ipinfo_token_here
 ALLOWED_ORIGINS=http://localhost:5173
 
-# Note: Agent mode uses gemini-3-flash-preview model automatically
+# Optional: Gemini model (defaults to gemini-3-flash-preview if not set)
+# GEMINI_MODEL=gemini-3-flash-preview
 
 # Optional: RIPE Atlas API key for deep routing diagnostics
 # Get one at: https://atlas.ripe.net/keys/

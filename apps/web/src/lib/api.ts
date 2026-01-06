@@ -31,7 +31,7 @@ export interface ToolMeta {
     requiresSecret?: string;
 }
 
-export async function sendChatMessage(symptom: string): Promise<ChatResponse> {
+export async function sendChatMessage(symptom: string, sessionId?: string): Promise<ChatResponse> {
     const response = await fetch(`${API_BASE_URL}/api/chat`, {
         method: 'POST',
         headers: {
@@ -40,6 +40,7 @@ export async function sendChatMessage(symptom: string): Promise<ChatResponse> {
         body: JSON.stringify({
             symptom,
             mode: 'playbook',
+            sessionId, // Include sessionId if provided for session seeding
         }),
     });
 

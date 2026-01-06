@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { sendChatMessage, getReport, getRun, getTools, type ChatResponse, type ToolMeta } from '../lib/api';
+import { sendChatMessage, getReport, getRun, getTools, type ChatResponse, type ToolMeta, API_BASE_URL } from '../lib/api';
 import { sendChatMessageStreaming, sendAgentMessageStreaming } from '../lib/sse-client';
 import type { ChatEvent } from '@tracepilot/shared';
 import { ConfirmModal } from './ConfirmModal';
@@ -20,6 +20,7 @@ export function ChatPanel() {
     const [conversationHistory, setConversationHistory] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
     const [followUpMessage, setFollowUpMessage] = useState('');
     const [agentLoading, setAgentLoading] = useState(false);
+    const [draftAssistant, setDraftAssistant] = useState<string>(''); // For incremental assistant rendering
 
     // Onboarding state
     const [tools, setTools] = useState<ToolMeta[]>([]);
@@ -34,6 +35,8 @@ export function ChatPanel() {
         estimatedCost?: string;
         reason: string;
     } | null>(null);
+    const [confirmContext, setConfirmContext] = useState<'playbook' | 'agent'>('playbook');
+    const [lastUserMessage, setLastUserMessage] = useState<string>(''); // For agent confirmation resend
 
     // Left panel tab state
     type LeftTab = 'summary' | 'log' | 'actions';
@@ -100,7 +103,8 @@ export function ChatPanel() {
         } else {
             // Non-streaming mode (existing behavior)
             try {
-                const response = await sendChatMessage(symptom);
+                // Run playbook with sessionId for session seeding
+                const response = await sendChatMessage(symptom, sessionId);
                 setResult(response);
                 // Store runId for deep diagnostics
                 if (response.runId) {
@@ -175,20 +179,30 @@ export function ChatPanel() {
     };
 
     const handleConfirm = async () => {
-        if (!confirmationData || !currentRunId) return;
+        if (!confirmationData) return;
 
         setShowConfirmModal(false);
+        setLoading(true);
+
+        // Route based on confirmation context
+        if (confirmContext === 'playbook') {
+            await handlePlaybookConfirm();
+        } else {
+            await handleAgentConfirm();
+        }
+    };
+
+    const handlePlaybookConfirm = async () => {
+        if (!confirmationData || !currentRunId) return;
 
         try {
-            // Send tool-specific confirmation
-            const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8787';
             const response = await fetch(`${API_BASE_URL}/api/deep/confirm`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     runId: currentRunId,
                     sessionId: 'web_session',
-                    tools: confirmationData.tools, // Tool-specific confirmation
+                    tools: confirmationData.tools,
                     confirmed: true,
                 }),
             });
@@ -206,10 +220,54 @@ export function ChatPanel() {
                 summary: updatedRun.summary ?? { whatChecked: [], whatFound: [], nextSteps: [] },
             });
 
-            // Start polling for async deep test results (SSL Labs, RIPE Atlas)
+            // Start polling for async deep test results
             await pollRunUntilComplete(currentRunId);
         } catch (err) {
             setError('Failed to confirm deep tests');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleAgentConfirm = async () => {
+        if (!confirmationData || !lastUserMessage) return;
+
+        try {
+            setAgentLoading(true);
+
+            // Resend last user message with confirmed tools for agent
+            const events = sendAgentMessageStreaming({
+                sessionId,
+                message: lastUserMessage,
+                runId: currentRunId || undefined,
+                confirmedTools: confirmationData.tools,
+            });
+
+            let assistantResponse = '';
+
+            for await (const event of events) {
+                if (event.type === 'assistant.delta') {
+                    assistantResponse += event.data.text;
+                } else if (event.type === 'tool.result') {
+                    setStreamingEvidence((prev) => [...prev, event.data.evidence]);
+                    if (result) {
+                        setResult({
+                            ...result,
+                            evidence: [...result.evidence, event.data.evidence],
+                        });
+                    }
+                } else if (event.type === 'error') {
+                    setError(event.data.message);
+                }
+            }
+
+            if (assistantResponse) {
+                setConversationHistory((prev) => [...prev, { role: 'assistant', content: assistantResponse }]);
+            }
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Agent confirmation failed');
+        } finally {
+            setAgentLoading(false);
             setLoading(false);
         }
     };
@@ -319,6 +377,9 @@ export function ChatPanel() {
         setAgentLoading(true);
         setError(null);
 
+        // Track message for potential confirmation resend
+        setLastUserMessage(userMessage);
+
         // Add user message to conversation history
         setConversationHistory((prev) => [...prev, { role: 'user', content: userMessage }]);
 
@@ -331,10 +392,12 @@ export function ChatPanel() {
             });
 
             let assistantResponse = '';
+            setDraftAssistant(''); // Clear any previous draft
 
             for await (const event of events) {
                 if (event.type === 'assistant.delta') {
                     assistantResponse += event.data.text;
+                    setDraftAssistant(assistantResponse); // Update draft incrementally
                 } else if (event.type === 'tool.result') {
                     // Add new evidence
                     setStreamingEvidence((prev) => [...prev, event.data.evidence]);
@@ -346,6 +409,7 @@ export function ChatPanel() {
                     }
                 } else if (event.type === 'agent.needs_confirmation') {
                     // Handle deep tool confirmation
+                    setConfirmContext('agent'); // Mark as agent confirmation
                     setShowConfirmModal(true);
                     setConfirmationData({
                         tools: event.data.tools,
@@ -360,6 +424,7 @@ export function ChatPanel() {
             // Add assistant response to conversation history
             if (assistantResponse) {
                 setConversationHistory((prev) => [...prev, { role: 'assistant', content: assistantResponse }]);
+                setDraftAssistant(''); // Clear draft after saving to history
             }
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Agent request failed');
@@ -688,7 +753,7 @@ export function ChatPanel() {
             </div>
 
             {/* Multi-turn conversation UI (agent mode) */}
-            {result && conversationHistory.length > 0 && (
+            {result && (conversationHistory.length > 0 || draftAssistant) && (
                 <div className="chat-transcript">
                     <h3 style={{ marginBottom: '0.5rem', fontSize: '1.1rem' }}>Conversation</h3>
                     {conversationHistory.map((msg, idx) => (
@@ -696,6 +761,12 @@ export function ChatPanel() {
                             {msg.content}
                         </div>
                     ))}
+                    {/* Show draft assistant message while streaming */}
+                    {draftAssistant && (
+                        <div className="message-bubble assistant" style={{ opacity: 0.8 }}>
+                            {draftAssistant}
+                        </div>
+                    )}
                 </div>
             )}
 

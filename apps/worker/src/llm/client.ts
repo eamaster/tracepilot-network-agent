@@ -31,8 +31,11 @@ export async function callLLM(params: {
 
     // Validate required environment variable
     if (!env.GEMINI_API_KEY) {
-        throw new Error('Agent mode requires GEMINI_API_KEY configuration');
+        throw new Error('Agent mode requires GEMINI_API_KEY configuration. Get your key from https://makersuite.google.com/app/apikey');
     }
+
+    // Get model from env or use default
+    const model = env.GEMINI_MODEL || 'gemini-3-flash-preview';
 
     // Build system prompt with tool catalog and output schema
     const systemPrompt = buildSystemPrompt(toolCatalog);
@@ -54,14 +57,14 @@ export async function callLLM(params: {
     }
 
     logger.info('Calling Gemini for agent plan', {
-        model: 'gemini-3-flash-preview',
+        model,
         messageCount: geminiMessages.length,
         toolCount: toolCatalog.length,
     });
 
     try {
         const response = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${env.GEMINI_API_KEY}`,
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`,
             {
                 method: 'POST',
                 headers: {
@@ -178,6 +181,8 @@ You MUST respond with valid JSON in ONE of these formats:
 - Deep tools require user confirmation - use sparingly and explain why
 - Reference existing evidence when possible
 - Keep responses concise and actionable
+- Do NOT output meta messages like "Gathered X pieces of evidence" or "Running tool Y"
+- Tool execution is handled by the system - only request tools in JSON format
 - Output ONLY valid JSON, no extra text`;
 }
 

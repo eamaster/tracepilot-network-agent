@@ -98,7 +98,7 @@ export const RunSchema = z.object({
     updatedAt: z.string().datetime(),
     symptom: z.string(),
     target: z.string().optional(), // Parsed and SSRF-validated target
-    mode: z.enum(['playbook', 'llm']),
+    mode: z.enum(['playbook', 'llm', 'agent']),
     status: z.enum(['running', 'completed', 'failed', 'awaiting_confirmation']),
     evidence: z.array(EvidenceCardSchema),
     messages: z.array(
