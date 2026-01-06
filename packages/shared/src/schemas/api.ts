@@ -33,7 +33,10 @@ export const ChatRequestSchema = z.discriminatedUnion('mode', [
 export const ChatEventSchema = z.discriminatedUnion('type', [
     z.object({
         type: z.literal('run.started'),
-        data: z.object({ runId: z.string() }),
+        data: z.object({
+            runId: z.string(),
+            sessionId: z.string().optional(), // For agent mode session tracking
+        }),
     }),
     z.object({
         type: z.literal('assistant.delta'),

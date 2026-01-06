@@ -1,7 +1,6 @@
 import type { Env } from '../env.js';
 import { Logger } from '../middleware/logging.js';
 import { ToolRegistry } from '../tools/registry.js';
-import type { Session } from '../storage/kv-storage.js';
 import type { IStorage } from '../storage/kv-storage.js';
 import { callLLM } from '../llm/client.js';
 import { validateTarget } from '../security/ssrf.js';
@@ -170,7 +169,7 @@ export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnRe
                     });
                 } else {
                     // Execute tool immediately
-                    const result = await toolRegistry.execute(toolName, input, env, logger);
+                    const result = await toolRegistry.execute(toolName, input as any, env, logger);
 
                     if (result.success && result.evidence) {
                         newEvidence.push(result.evidence);
@@ -385,7 +384,7 @@ export async function runAgentTurnStreaming(
                             })
                         );
                     } else {
-                        const result = await toolRegistry.execute(toolName, input, env, logger);
+                        const result = await toolRegistry.execute(toolName, input as any, env, logger);
 
                         if (result.success && result.evidence) {
                             session.evidence.push(result.evidence);
