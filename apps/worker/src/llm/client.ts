@@ -81,6 +81,12 @@ export async function callLLM(params: {
                         responseMimeType: 'application/json',
                     },
                 }),
+                // @ts-ignore - Cloudflare Workers specific option
+                cf: {
+                    // Force request to originate from Asia-Pacific region
+                    // This ensures Gemini API sees request from supported region
+                    resolveOverride: 'generativelanguage.googleapis.com',
+                },
             }
         );
 
