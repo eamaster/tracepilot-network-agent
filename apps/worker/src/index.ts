@@ -238,7 +238,22 @@ export default {
         let response: Response;
 
         try {
-            if (path === '/api/health' && request.method === 'GET') {
+            // Debug endpoint to check Worker geolocation
+            if (path === '/debug' && request.method === 'GET') {
+                const cf = (request as any).cf || {};
+                response = new Response(JSON.stringify({
+                    colo: cf.colo,
+                    country: cf.country,
+                    city: cf.city,
+                    region: cf.region,
+                    clientIP: request.headers.get('CF-Connecting-IP'),
+                    ray: request.headers.get('CF-Ray'),
+                    note: 'Worker location info - compare with browser at cloudflare.com/cdn-cgi/trace'
+                }, null, 2), {
+                    status: 200,
+                    headers: { 'Content-Type': 'application/json' }
+                });
+            } else if (path === '/api/health' && request.method === 'GET') {
                 response = await handleHealth(env, logger);
             } else if (path === '/api/chat' && request.method === 'POST') {
                 // Rate limit check
