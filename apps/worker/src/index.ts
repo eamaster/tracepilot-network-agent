@@ -26,7 +26,7 @@ import { ctSearchTool } from './tools/ct-search.js';
 import { peeringdbTool } from './tools/peeringdb.js';
 
 // Import playbook agent
-import { runPlaybook, runPlaybookStreaming } from './agent/playbook.js';
+import { runPlaybook, runPlaybookStreaming, parseTarget } from './agent/playbook.js';
 import { generateMarkdownReport } from './agent/report.js';
 
 // Import new agent mode
@@ -654,8 +654,7 @@ async function handleDeepConfirm(
                 );
             }
 
-            // Import parseTarget from playbook
-            const { parseTarget } = await import('./agent/playbook.js');
+            // Use parseTarget (statically imported at top of file)
             const sanitized = run.symptom.trim();
             const derivedTarget = parseTarget(sanitized);
 
