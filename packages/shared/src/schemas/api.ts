@@ -137,6 +137,11 @@ export const RunSchema = z.object({
                 lastChecked: z.string().datetime(),
                 status: z.enum(['pending', 'in_progress', 'completed', 'timed_out', 'failed']),
                 startedAt: z.string().datetime(),
+                // Generic job identifier (returned by adapter.start)
+                job: z.any().optional(),
+                // Tool input used to start the job
+                input: z.any().optional(),
+                // Legacy fields (for backward compat)
                 host: z.string().optional(), // For SSL Labs
                 measurementId: z.string().optional(), // For RIPE Atlas
                 target: z.string(),

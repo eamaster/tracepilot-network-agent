@@ -208,7 +208,20 @@ export function ChatPanel() {
             });
 
             if (!response.ok) {
-                throw new Error('Confirmation failed');
+                // Parse error message from backend
+                let errorMessage = 'Confirmation failed';
+                try {
+                    const errorData = await response.json();
+                    if (errorData.error) {
+                        errorMessage = errorData.error;
+                        if (errorData.details) {
+                            errorMessage += `: ${errorData.details}`;
+                        }
+                    }
+                } catch {
+                    // If parsing fails, use generic message
+                }
+                throw new Error(errorMessage);
             }
 
             // Immediately refresh to show synchronous deep tool results
@@ -352,7 +365,8 @@ export function ChatPanel() {
                 return;
             }
 
-            // Show confirmation modal with deep tools
+            // Show confirmation modal with deep tools (playbook context)
+            setConfirmContext('playbook');
             setConfirmationData({
                 tools: deepTools.map((t: any) => t.name),
                 reason: 'Run additional deep diagnostics to gather more evidence about the network issue.',
@@ -408,14 +422,14 @@ export function ChatPanel() {
                         });
                     }
                 } else if (event.type === 'agent.needs_confirmation') {
-                    // Handle deep tool confirmation
-                    setConfirmContext('agent'); // Mark as agent confirmation
-                    setShowConfirmModal(true);
+                    // Handle deep tool confirmation (agent context)
+                    setConfirmContext('agent');
                     setConfirmationData({
                         tools: event.data.tools,
                         estimatedCost: event.data.estimatedCost,
                         reason: event.data.reason,
                     });
+                    setShowConfirmModal(true);
                 } else if (event.type === 'error') {
                     setError(event.data.message);
                 }

@@ -269,7 +269,7 @@ export default {
                 response = await handleGetTools(toolRegistry);
             } else if (path.startsWith('/api/run/') && request.method === 'GET') {
                 const runId = path.split('/')[3];
-                response = await handleGetRun(runId, storage, logger, env);
+                response = await handleGetRun(runId, storage, logger, env, toolRegistry);
             } else if (path.startsWith('/api/report/') && request.method === 'GET') {
                 const runId = path.split('/')[3];
                 response = await handleGetReport(runId, storage, logger);
@@ -594,7 +594,15 @@ async function handleDeepConfirm(
     toolRegistry: ToolRegistry
 ): Promise<Response> {
     try {
-        const body = await request.json();
+        const body = await request.json() as any;
+
+        // Log raw body to diagnose array vs object issue
+        logger.info('Deep confirm raw body', {
+            body,
+            toolsType: Array.isArray(body.tools) ? 'array' : typeof body.tools,
+            toolsValue: body.tools
+        });
+
         const confirmRequest = z
             .object({
                 runId: z.string(),
@@ -688,51 +696,70 @@ async function handleDeepConfirm(
         const whatChecked: string[] = [];
         const immediateToolsExecuted: string[] = [];
 
-        // Define immediate vs async tools
-        const immediateDeepTools = ['rdap', 'tcp_probe', 'spamhaus_drop', 'urlhaus', 'ct_search', 'ripestat'];
-        const asyncTools = ['ssl_labs', 'ripe_atlas'];
-
+        // Process each tool using ToolRegistry (no hardcoded lists)
         for (const toolName of confirmRequest.tools) {
             run.confirmedTools[toolName] = true;
 
             try {
-                // Async jobs (existing behavior)
-                if (toolName === 'ssl_labs') {
-                    const { startSSLLabsJob } = await import('./tools/ssl-labs.js');
-                    const host = extractHost(run.target);
+                // Get tool definition from registry
+                const toolDef = toolRegistry.getDefinition(toolName);
+                if (!toolDef) {
+                    logger.warn(`Unknown tool: ${toolName}`, { runId: confirmRequest.runId });
+                    continue;
+                }
 
-                    if (host) {
-                        const { host: jobHost } = await startSSLLabsJob(host, env, logger);
+                // Verify it's a deep tool
+                if (toolDef.category !== 'deep') {
+                    logger.warn(`Tool ${toolName} is not a deep tool`, { runId: confirmRequest.runId });
+                    continue;
+                }
 
-                        run.asyncJobs[toolName] = {
-                            tool: toolName,
-                            attempts: 0,
-                            lastChecked: new Date().toISOString(),
-                            status: 'pending',
-                            startedAt: new Date().toISOString(),
-                            host: jobHost,
-                            target: run.target,
-                        };
-                    }
-                } else if (toolName === 'ripe_atlas') {
-                    const { startAtlasMeasurement } = await import('./tools/ripe-atlas.js');
-                    const region = 'global-lite';
+                // Prepare input based on tool schema
+                let input: any;
+                const schemaShape = (toolDef.inputSchema as any)._def?.shape?.();
 
-                    const { measurementId } = await startAtlasMeasurement(run.target, region, env, logger);
+                if (schemaShape?.asn && context.asn) {
+                    // Tool requires ASN (e.g., peeringdb)
+                    input = { asn: context.asn };
+                } else if (schemaShape?.target) {
+                    // Tool accepts target (most deep tools)
+                    input = { target: context.host || run.target };
+                } else {
+                    logger.warn(`Cannot derive input for tool ${toolName}`, { runId: confirmRequest.runId });
+                    continue;
+                }
+
+                // Validate input against schema
+                try {
+                    toolDef.inputSchema.parse(input);
+                } catch (validationError) {
+                    logger.warn(`Input validation failed for ${toolName}`, {
+                        error: String(validationError),
+                        input
+                    });
+                    continue;
+                }
+
+                // Check if tool has async adapter
+                const asyncAdapter = toolRegistry.getAsyncAdapter(toolName);
+
+                if (asyncAdapter) {
+                    // Start async job
+                    logger.info(`Starting async job for ${toolName}`, { runId: confirmRequest.runId });
+                    const jobInfo = await asyncAdapter.start(input, env, logger);
 
                     run.asyncJobs[toolName] = {
                         tool: toolName,
-                        attempts: 0,
-                        lastChecked: new Date().toISOString(),
                         status: 'pending',
+                        attempts: 0,
                         startedAt: new Date().toISOString(),
-                        measurementId,
+                        lastChecked: new Date().toISOString(),
+                        job: jobInfo,
+                        input,
                         target: run.target,
                     };
-                }
-                // Immediate deep tools (new behavior)
-                else if (immediateDeepTools.includes(toolName)) {
-                    const input = { target: context.host || run.target };
+                } else {
+                    // Execute immediately
                     const result = await executeStep(toolName, input, context, toolRegistry, env, logger, run.evidence, whatChecked);
 
                     if (result.success) {
@@ -742,21 +769,11 @@ async function handleDeepConfirm(
                         logger.warn(`Immediate deep tool failed: ${toolName}`, { error: result.error });
                     }
                 }
-                // PeeringDB requires ASN
-                else if (toolName === 'peeringdb' && context.asn) {
-                    const result = await executeStep(toolName, { asn: context.asn }, context, toolRegistry, env, logger, run.evidence, whatChecked);
-
-
-                    if (result.success) {
-                        immediateToolsExecuted.push(toolName);
-                        logger.info(`PeeringDB executed with ASN ${context.asn}`, { runId: confirmRequest.runId });
-                    } else {
-                        logger.warn('PeeringDB failed', { error: result.error });
-                    }
-                }
             } catch (error) {
-                logger.error(`Failed to execute ${toolName}`, { error: String(error) });
-                if (asyncTools.includes(toolName)) {
+                logger.error(`Failed to execute ${toolName}`, { error: String(error), runId: confirmRequest.runId });
+
+                // If it was supposed to be async, mark as failed
+                if (toolRegistry.hasAsyncAdapter(toolName)) {
                     run.asyncJobs[toolName] = {
                         tool: toolName,
                         attempts: 0,
@@ -793,9 +810,27 @@ async function handleDeepConfirm(
             headers: { 'Content-Type': 'application/json' },
         });
     } catch (error) {
-        logger.error('Deep confirm error', { error: String(error) });
+        // Check if it's a Zod validation error
+        if (error instanceof z.ZodError) {
+            logger.error('Deep confirm validation error', {
+                error: JSON.stringify(error.errors),
+                issues: error.issues.map(i => ({ path: i.path, message: i.message }))
+            });
+            return new Response(
+                JSON.stringify({
+                    error: 'Invalid request format',
+                    details: error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join('; ')
+                }),
+                {
+                    status: 400,
+                    headers: { 'Content-Type': 'application/json' },
+                }
+            );
+        }
+
+        logger.error('Deep confirm error', { error: String(error), stack: error instanceof Error ? error.stack : undefined });
         return new Response(
-            JSON.stringify({ error: 'Failed to process confirmation' }),
+            JSON.stringify({ error: 'Failed to process confirmation', details: String(error) }),
             {
                 status: 500,
                 headers: { 'Content-Type': 'application/json' },
@@ -807,7 +842,7 @@ async function handleDeepConfirm(
 /**
  * GET /api/run/:id
  */
-async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, env: Env): Promise<Response> {
+async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, env: Env, toolRegistry: ToolRegistry): Promise<Response> {
     logger.info('Get run', { runId });
 
     const run = await storage.getRun(runId);
@@ -826,8 +861,8 @@ async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, e
 
         for (const [toolName, job] of Object.entries(run.asyncJobs)) {
             if (job.status === 'pending' || job.status === 'in_progress') {
-                // Perform ONE status check per poll request
-                const updated = await checkAsyncJobStatus(toolName, job, env, logger);
+                // Perform ONE status check per poll request using ToolRegistry
+                const updated = await checkAsyncJobStatus(toolName, job, env, logger, toolRegistry);
 
                 if (updated.status !== job.status || updated.evidence) {
                     run.asyncJobs[toolName] = updated.job;
@@ -866,16 +901,15 @@ async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, e
 }
 
 /**
- * Check async job status (bounded polling)
+ * Check async job status using ToolRegistry adapters (no tool-specific branching)
  * Max 20 attempts OR 5 minutes, whichever comes first
- * 
- * Uses tool-specific job identifiers (host for SSL Labs, measurementId for Atlas)
  */
 async function checkAsyncJobStatus(
     toolName: string,
     job: any,
     env: Env,
-    logger: Logger
+    logger: Logger,
+    toolRegistry: ToolRegistry
 ): Promise<{ job: any; status: string; evidence?: any }> {
     const now = new Date();
     const elapsed = now.getTime() - new Date(job.startedAt).getTime();
@@ -895,52 +929,73 @@ async function checkAsyncJobStatus(
 
     logger.info('Checking async job status', { toolName, attempts: job.attempts });
 
-    // Fetch status from external API using tool-specific identifiers
-    let status: { status: string; evidence?: any };
+    // Get adapter from ToolRegistry
+    const adapter = toolRegistry.getAsyncAdapter(toolName);
+    if (!adapter) {
+        logger.error(`No async adapter found for tool: ${toolName}`);
+        return {
+            job: {
+                ...job,
+                status: 'failed',
+                lastChecked: now.toISOString(),
+            },
+            status: 'failed',
+        };
+    }
 
+    // Check status using adapter
     try {
-        if (toolName === 'ssl_labs') {
-            const { checkSSLLabsStatus } = await import('./tools/ssl-labs.js');
-            // Use host, not jobId
-            status = await checkSSLLabsStatus(job.host, env, logger);
-        } else if (toolName === 'ripe_atlas') {
-            const { checkAtlasStatus } = await import('./tools/ripe-atlas.js');
-            // Use measurementId, not jobId
-            status = await checkAtlasStatus(job.measurementId, env, logger);
-        } else {
+        const status = await adapter.check(job.job || job, env, logger);
+
+        if (status.status === 'completed' && status.evidence) {
+            logger.info('Async job completed', { toolName, attempts: job.attempts });
+            return {
+                job: {
+                    ...job,
+                    status: 'completed',
+                    lastChecked: now.toISOString(),
+                    attempts: job.attempts + 1,
+                },
+                status: 'completed',
+                evidence: status.evidence,
+            };
+        } else if (status.status === 'failed') {
+            logger.warn('Async job failed', { toolName });
             return {
                 job: {
                     ...job,
                     status: 'failed',
                     lastChecked: now.toISOString(),
+                    attempts: job.attempts + 1,
                 },
                 status: 'failed',
             };
+        } else {
+            // Still in progress
+            return {
+                job: {
+                    ...job,
+                    status: 'in_progress',
+                    lastChecked: now.toISOString(),
+                    attempts: job.attempts + 1,
+                },
+                status: 'in_progress',
+            };
         }
-
-        return {
-            job: {
-                ...job,
-                attempts: job.attempts + 1,
-                lastChecked: now.toISOString(),
-                status: status.status,
-            },
-            status: status.status,
-            evidence: status.evidence,
-        };
     } catch (error) {
-        logger.error('Async job status check failed', { toolName, error: String(error) });
+        logger.error('Async job check failed', { toolName, error: String(error) });
         return {
             job: {
                 ...job,
-                attempts: job.attempts + 1,
-                lastChecked: now.toISOString(),
                 status: 'failed',
+                lastChecked: now.toISOString(),
+                attempts: job.attempts + 1,
             },
             status: 'failed',
         };
     }
 }
+
 
 /**
  * GET /api/report/:id
