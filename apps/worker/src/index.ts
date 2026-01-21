@@ -695,6 +695,7 @@ async function handleDeepConfirm(
 
         const whatChecked: string[] = [];
         const immediateToolsExecuted: string[] = [];
+        const skippedTools: Array<{ tool: string; reason: string }> = [];
 
         // Process each tool using ToolRegistry (no hardcoded lists)
         for (const toolName of confirmRequest.tools) {
@@ -714,28 +715,31 @@ async function handleDeepConfirm(
                     continue;
                 }
 
-                // Prepare input based on tool schema
-                let input: any;
-                const schemaShape = (toolDef.inputSchema as any)._def?.shape?.();
+                // Try multiple candidate inputs (schema-driven, not tool-name-driven)
+                const candidateInputs = [
+                    { target: run.target },
+                    { target: context.host },
+                    { target: context.ip },
+                    ...(context.asn ? [{ asn: context.asn }] : []),
+                ];
 
-                if (schemaShape?.asn && context.asn) {
-                    // Tool requires ASN (e.g., peeringdb)
-                    input = { asn: context.asn };
-                } else if (schemaShape?.target) {
-                    // Tool accepts target (most deep tools)
-                    input = { target: context.host || run.target };
-                } else {
-                    logger.warn(`Cannot derive input for tool ${toolName}`, { runId: confirmRequest.runId });
-                    continue;
+                let validInput: any = null;
+                for (const candidate of candidateInputs) {
+                    const result = toolDef.inputSchema.safeParse(candidate);
+                    if (result.success) {
+                        validInput = candidate;
+                        break;
+                    }
                 }
 
-                // Validate input against schema
-                try {
-                    toolDef.inputSchema.parse(input);
-                } catch (validationError) {
-                    logger.warn(`Input validation failed for ${toolName}`, {
-                        error: String(validationError),
-                        input
+                if (!validInput) {
+                    logger.warn(`Cannot satisfy input schema for ${toolName}`, {
+                        runId: confirmRequest.runId,
+                        triedInputs: candidateInputs.length,
+                    });
+                    skippedTools.push({
+                        tool: toolName,
+                        reason: 'Cannot derive valid input from run state',
                     });
                     continue;
                 }
@@ -746,7 +750,7 @@ async function handleDeepConfirm(
                 if (asyncAdapter) {
                     // Start async job
                     logger.info(`Starting async job for ${toolName}`, { runId: confirmRequest.runId });
-                    const jobInfo = await asyncAdapter.start(input, env, logger);
+                    const jobInfo = await asyncAdapter.start(validInput, env, logger);
 
                     run.asyncJobs[toolName] = {
                         tool: toolName,
@@ -755,12 +759,12 @@ async function handleDeepConfirm(
                         startedAt: new Date().toISOString(),
                         lastChecked: new Date().toISOString(),
                         job: jobInfo,
-                        input,
+                        input: validInput,
                         target: run.target,
                     };
                 } else {
                     // Execute immediately
-                    const result = await executeStep(toolName, input, context, toolRegistry, env, logger, run.evidence, whatChecked);
+                    const result = await executeStep(toolName, validInput, context, toolRegistry, env, logger, run.evidence, whatChecked);
 
                     if (result.success) {
                         immediateToolsExecuted.push(toolName);
@@ -803,12 +807,21 @@ async function handleDeepConfirm(
             runId: confirmRequest.runId,
             asyncJobs: Object.keys(run.asyncJobs),
             immediateTools: immediateToolsExecuted,
+            skippedTools: skippedTools.map(s => s.tool),
         });
 
-        return new Response(JSON.stringify({ success: true, immediateToolsExecuted }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-        });
+        return new Response(
+            JSON.stringify({
+                success: true,
+                immediateToolsExecuted,
+                asyncJobs: Object.keys(run.asyncJobs),
+                skippedTools,
+            }),
+            {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+            }
+        );
     } catch (error) {
         // Check if it's a Zod validation error
         if (error instanceof z.ZodError) {

@@ -1,6 +1,7 @@
 import type { Env } from '../env.js';
 import { Logger } from '../middleware/logging.js';
-import { AgentPlanSchema, type AgentPlan, type ToolDefinition } from '@tracepilot/shared';
+import { type AgentPlan, type ToolDefinition } from '@tracepilot/shared';
+import { parseAgentPlan } from './parse.js';
 
 /**
  * Provider-agnostic LLM client for agent planning
@@ -190,29 +191,4 @@ You MUST respond with valid JSON in ONE of these formats:
 - Do NOT output meta messages like "Gathered X pieces of evidence" or "Running tool Y"
 - Tool execution is handled by the system - only request tools in JSON format
 - Output ONLY valid JSON, no extra text`;
-}
-
-/**
- * Parse LLM output and validate against AgentPlanSchema
- */
-function parseAgentPlan(rawOutput: string, logger: Logger): AgentPlan {
-    // Extract JSON from markdown code blocks if present
-    let jsonStr = rawOutput.trim();
-    const codeBlockMatch = jsonStr.match(/```(?:json)?\s*\n?([\s\S]*?)\n?```/);
-    if (codeBlockMatch) {
-        jsonStr = codeBlockMatch[1].trim();
-    }
-
-    try {
-        const parsed = JSON.parse(jsonStr);
-        // Validate with Zod schema
-        const validated = AgentPlanSchema.parse(parsed);
-        return validated;
-    } catch (error) {
-        logger.error('Failed to parse Gemini output', {
-            error: String(error),
-            rawOutput: rawOutput.substring(0, 500), // Log first 500 chars
-        });
-        throw new Error(`Gemini output validation failed: ${error}`);
-    }
 }

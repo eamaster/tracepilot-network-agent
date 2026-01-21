@@ -236,7 +236,8 @@ export function ChatPanel() {
             // Start polling for async deep test results
             await pollRunUntilComplete(currentRunId);
         } catch (err) {
-            setError('Failed to confirm deep tests');
+            // Preserve original error message from backend
+            setError(err instanceof Error ? err.message : 'Failed to confirm deep tests');
         } finally {
             setLoading(false);
         }
