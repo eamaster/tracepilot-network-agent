@@ -626,15 +626,74 @@ async function handleDeepConfirm(
             });
         }
 
-        // Validate run has target
+        // Log run state for debugging
+        logger.info('Deep confirm run state', {
+            runId: confirmRequest.runId,
+            hasTarget: !!run.target,
+            symptom: run.symptom,
+            runKeys: Object.keys(run),
+        });
+
+        // Target repair: If run.target is missing, try to derive it from run.symptom
         if (!run.target) {
-            return new Response(
-                JSON.stringify({ error: 'Run has no validated target (cannot start deep tools)' }),
-                {
-                    status: 400,
-                    headers: { 'Content-Type': 'application/json' },
-                }
-            );
+            logger.warn('Run missing target, attempting repair from symptom', {
+                runId: confirmRequest.runId,
+                symptom: run.symptom,
+            });
+
+            if (!run.symptom) {
+                return new Response(
+                    JSON.stringify({
+                        error: 'Run has no validated target (cannot start deep tools)',
+                        details: 'run.target is missing and run.symptom is not available for repair',
+                    }),
+                    {
+                        status: 400,
+                        headers: { 'Content-Type': 'application/json' },
+                    }
+                );
+            }
+
+            // Import parseTarget from playbook
+            const { parseTarget } = await import('./agent/playbook.js');
+            const sanitized = run.symptom.trim();
+            const derivedTarget = parseTarget(sanitized);
+
+            if (!derivedTarget) {
+                return new Response(
+                    JSON.stringify({
+                        error: 'Run has no validated target (cannot start deep tools)',
+                        details: `Could not parse target from run.symptom: "${run.symptom}"`,
+                    }),
+                    {
+                        status: 400,
+                        headers: { 'Content-Type': 'application/json' },
+                    }
+                );
+            }
+
+            // Validate derived target with SSRF rules
+            const validation = validateTarget(derivedTarget);
+            if (!validation.valid) {
+                return new Response(
+                    JSON.stringify({
+                        error: 'Run has no validated target (cannot start deep tools)',
+                        details: `Derived target from symptom failed SSRF validation: ${validation.error}`,
+                    }),
+                    {
+                        status: 400,
+                        headers: { 'Content-Type': 'application/json' },
+                    }
+                );
+            }
+
+            // Repair successful: update run.target and persist
+            run.target = derivedTarget;
+            await storage.saveRun(confirmRequest.runId, run);
+            logger.info('Target repaired successfully', {
+                runId: confirmRequest.runId,
+                repairedTarget: derivedTarget,
+            });
         }
 
         if (!confirmRequest.confirmed) {

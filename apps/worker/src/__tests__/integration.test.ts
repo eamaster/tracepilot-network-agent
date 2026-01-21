@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { unstable_dev, type UnstableDevWorker } from 'wrangler';
+import { unstable_dev, type Unstable_DevWorker } from 'wrangler';
 
 describe('Deep Confirm Integration Tests', () => {
-    let worker: UnstableDevWorker;
+    let worker: Unstable_DevWorker;
 
     beforeAll(async () => {
         worker = await unstable_dev('src/index.ts', {
@@ -14,25 +14,62 @@ describe('Deep Confirm Integration Tests', () => {
         await worker.stop();
     });
 
-    it('should create run with target via /api/chat', async () => {
-        const res = await worker.fetch('http://localhost/api/chat', {
+    it('should create run with target for itwiki.ir and allow deep confirm', async () => {
+        // Step 1: Create run with exact user symptom
+        const chatRes = await worker.fetch('http://localhost/api/chat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 mode: 'playbook',
-                symptom: 'google.com',
+                symptom: 'itwiki.ir',
             }),
         });
 
-        expect(res.status).toBe(200);
-        const contentType = res.headers.get('content-type');
-        expect(contentType).toContain('text/event-stream');
+        expect(chatRes.status).toBe(200);
+        const chatText = await chatRes.text();
+        const runIdMatch = chatText.match(/"runId":"([^"]+)"/);
+        expect(runIdMatch).toBeTruthy();
+        const runId = runIdMatch![1];
 
-        // Read SSE stream to get runId
-        const text = await res.text();
-        expect(text).toContain('run.started');
-        expect(text).toMatch(/"runId":"[^"]+"/);
-    });
+        // Wait for playbook to complete
+        await new Promise(resolve => setTimeout(resolve, 3000));
+
+        // Step 2: GET run and assert target exists
+        const getRunRes = await worker.fetch(`http://localhost/api/run/${runId}`);
+        expect(getRunRes.status).toBe(200);
+        const run = await getRunRes.json() as any;
+
+        // CRITICAL: run.target must exist for deep confirm to work
+        expect(run.target).toBeDefined();
+        expect(run.target).toBeTruthy();
+        expect(typeof run.target).toBe('string');
+        expect(run.symptom).toBe('itwiki.ir');
+
+        // Step 3: Deep confirm should work (not 400)
+        const confirmRes = await worker.fetch('http://localhost/api/deep/confirm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                runId,
+                confirmed: true,
+                tools: ['ripestat'],
+            }),
+        });
+
+        // CRITICAL: Deep confirm should succeed (200) whether target existed initially or was repaired
+        expect(confirmRes.status).toBe(200);
+        const confirmData = await confirmRes.json() as any;
+        expect(confirmData.success).toBe(true);
+
+        // Verify target was repaired if it was missing
+        if (!hadTargetInitially) {
+            const getRunRes2 = await worker.fetch(`http://localhost/api/run/${runId}`);
+            const run2 = await getRunRes2.json() as any;
+            expect(run2.target).toBeDefined();
+            expect(run2.target).toBeTruthy();
+            console.log(`Target repaired: ${run2.target}`);
+        }
+    }, 20000);
 
     it('should accept deep confirm with satisfiable tools', async () => {
         // First create a run
@@ -100,7 +137,7 @@ describe('Deep Confirm Integration Tests', () => {
         });
 
         expect(confirmRes.status).toBe(200);
-        const data = await confirmRes.json();
+        const data = await confirmRes.json() as any;
         expect(data).toHaveProperty('success', true);
         // Should have either executed or skipped each tool
         const totalTools = (data.immediateToolsExecuted?.length || 0) + (data.skippedTools?.length || 0);
@@ -119,7 +156,7 @@ describe('Deep Confirm Integration Tests', () => {
         });
 
         expect(res.status).toBe(404);
-        const data = await confirmRes.json();
+        const data = await res.json() as any;
         expect(data).toHaveProperty('error');
         expect(data.error).toContain('not found');
     });
