@@ -1,7 +1,6 @@
 import { useReducer, useEffect, useRef, useState } from 'react';
 import { getReport, getRun, getTools, type ChatResponse, type ToolMeta, API_BASE_URL } from '../lib/api';
 import { sendChatMessageStreaming, sendAgentMessageStreaming } from '../lib/sse-client';
-import type { ChatEvent } from '@tracepilot/shared';
 
 type Phase = 'idle' | 'running_playbook' | 'ready' | 'running_agent' | 'awaiting_confirmation';
 
