@@ -711,6 +711,33 @@ export async function runPlaybookStreaming(
 
     await storage.saveRun(runId, run);
 
+    // Seed session for agent mode continuity
+    if (_sessionId && _sessionId !== 'anonymous') {
+        const now = new Date().toISOString();
+        const session = {
+            sessionId: _sessionId,
+            createdAt: now,
+            updatedAt: now,
+            conversationHistory: [
+                {
+                    role: 'user' as const,
+                    content: symptom,
+                    timestamp: now,
+                },
+                {
+                    role: 'assistant' as const,
+                    content: `I've analyzed the target. Here is what I found:\n\n` + whatFound.map(f => `- ${f}`).join('\n'),
+                    timestamp: now,
+                },
+            ],
+            currentRunId: runId,
+            target,
+            evidence,
+        };
+        await storage.saveSession(_sessionId, session);
+        logger.info('Session seeded from streaming playbook', { sessionId: _sessionId, runId });
+    }
+
     // Final summary event
     await writer.write(
         SSEEncoder.encode({

@@ -44,9 +44,17 @@ type Action =
     | { type: 'FINISH_AGENT' }
     | { type: 'RESET' };
 
+const getInitialSessionId = () => {
+    const saved = localStorage.getItem('tracepilot_session_id');
+    if (saved) return saved;
+    const newId = `session_${Date.now()}`;
+    localStorage.setItem('tracepilot_session_id', newId);
+    return newId;
+};
+
 const initialState: State = {
     phase: 'idle',
-    sessionId: `session_${Date.now()}`,
+    sessionId: getInitialSessionId(),
     currentRunId: null,
     conversationHistory: [],
     streamingEvidence: [],
@@ -137,7 +145,9 @@ function reducer(state: State, action: Action): State {
         case 'FINISH_AGENT':
             return { ...state, phase: 'ready', draftAssistant: '' };
         case 'RESET':
-            return { ...initialState, sessionId: `session_${Date.now()}` };
+            const newId = `session_${Date.now()}`;
+            localStorage.setItem('tracepilot_session_id', newId);
+            return { ...initialState, sessionId: newId };
         default:
             return state;
     }
@@ -821,7 +831,24 @@ export function ChatPanel() {
                     {conversationHistory.map((msg, idx) => (
                         <div key={idx} className={`message-bubble ${msg.role}`}>
                             <div className="message-header">
-                                {msg.role === 'assistant' ? 'TracePilot' : 'You'} • {new Date(msg.timestamp).toLocaleTimeString()}
+                                <div className="header-info">
+                                    {msg.role === 'assistant' ? 'TracePilot' : 'You'} • {new Date(msg.timestamp).toLocaleTimeString()}
+                                </div>
+                                {msg.role === 'assistant' && (
+                                    <button
+                                        className="reply-btn"
+                                        onClick={() => {
+                                            const snippet = msg.content.length > 60
+                                                ? msg.content.substring(0, 60) + '...'
+                                                : msg.content;
+                                            dispatch({ type: 'SET_COMPOSER_TEXT', text: `> ${snippet}\n` });
+                                            inputRef.current?.focus();
+                                        }}
+                                        title="Reply to this message"
+                                    >
+                                        Reply
+                                    </button>
+                                )}
                             </div>
                             <div className="message-content">{msg.content}</div>
                         </div>

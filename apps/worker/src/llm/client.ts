@@ -25,10 +25,11 @@ interface LLMMessage {
 export async function callLLM(params: {
     messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
     toolCatalog: ToolDefinition[];
+    evidence?: any[];
     env: Env;
     logger: Logger;
 }): Promise<AgentPlan> {
-    const { messages, toolCatalog, env, logger } = params;
+    const { messages, toolCatalog, evidence, env, logger } = params;
 
     // Validate required environment variable
     if (!env.GEMINI_API_KEY) {
@@ -55,6 +56,20 @@ export async function callLLM(params: {
             role: msg.role === 'assistant' ? 'model' : 'user',
             parts: [{ text: msg.content }],
         });
+    }
+
+    // Add raw evidence context to the last user message to ensure the agent "sees" the data
+    if (evidence && evidence.length > 0 && geminiMessages.length > 0) {
+        const lastMsg = geminiMessages[geminiMessages.length - 1];
+        if (lastMsg.role === 'user') {
+            lastMsg.parts[0].text += `\n\n[CONTEXT] Current evidence available for analysis:\n${JSON.stringify(evidence, null, 2)}`;
+        } else {
+            // If last msg was model, append a new user msg with context (Gemini requires user/model swap)
+            geminiMessages.push({
+                role: 'user',
+                parts: [{ text: `[CONTEXT] Current evidence available for analysis:\n${JSON.stringify(evidence, null, 2)}` }]
+            });
+        }
     }
 
     logger.info('Calling Gemini for agent plan', {
@@ -271,9 +286,11 @@ You MUST respond with valid JSON in ONE of these formats:
 
 
 **Important rules:**
+- ALWAYS check the conversation history and existing EVIDENCE before responding.
+- If the user asks "what's the issue" or similar, use the provided EVIDENCE to give a synthesized answer.
 - NEVER request URLs directly - only use approved tool names
 - Deep tools require user confirmation - use sparingly and explain why
-- Reference existing evidence when possible
+- Reference specific findings (e.g., "DNS failed", "HTTP 403") when possible
 - Keep responses concise and actionable
 - Do NOT output meta messages like "Gathered X pieces of evidence" or "Running tool Y"
 - Tool execution is handled by the system - only request tools in JSON format

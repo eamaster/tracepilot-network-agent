@@ -44,6 +44,7 @@ export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnRe
     // Load or create session
     let session = await storage.getSession(sessionId);
     if (!session) {
+        logger.info('Creating new session (no existing session found)', { sessionId });
         session = {
             sessionId,
             createdAt: new Date().toISOString(),
@@ -51,6 +52,12 @@ export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnRe
             conversationHistory: [],
             evidence: [],
         };
+    } else {
+        logger.info('Loaded existing session', {
+            sessionId,
+            historyLength: session.conversationHistory.length,
+            evidenceCount: session.evidence.length
+        });
     }
 
     // Append user message to conversation
@@ -72,7 +79,13 @@ export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnRe
     // Call LLM to generate plan
     let plan: AgentPlan;
     try {
-        plan = await callLLM({ messages: llmMessages, toolCatalog, env, logger });
+        plan = await callLLM({
+            messages: llmMessages,
+            toolCatalog,
+            evidence: session.evidence,
+            env,
+            logger
+        });
     } catch (error) {
         logger.error('LLM call failed in agent turn', { error: String(error) });
         throw error;
@@ -267,16 +280,23 @@ export async function runAgentTurnStreaming(
             })
         );
 
-        // Load or create session
-        let session = await storage.getSession(sessionId);
+        // Create or load session
+        let session = await storage.getSession(sessionId || 'anonymous');
         if (!session) {
+            logger.info('Worker: session not found, creating new', { sessionId });
             session = {
-                sessionId,
+                sessionId: sessionId || 'anonymous',
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString(),
                 conversationHistory: [],
                 evidence: [],
             };
+        } else {
+            logger.info('Worker: session loaded successfully', {
+                sessionId,
+                historyLen: session.conversationHistory.length,
+                evidenceCount: session.evidence.length
+            });
         }
 
         // Append user message
@@ -298,7 +318,13 @@ export async function runAgentTurnStreaming(
         // Call LLM
         let plan: AgentPlan;
         try {
-            plan = await callLLM({ messages: llmMessages, toolCatalog, env, logger });
+            plan = await callLLM({
+                messages: llmMessages,
+                toolCatalog,
+                evidence: session.evidence,
+                env,
+                logger
+            });
         } catch (error) {
             await writer.write(
                 SSEEncoder.encode({
