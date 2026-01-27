@@ -1,6 +1,9 @@
 import { useReducer, useEffect, useRef, useState } from 'react';
 import { getReport, getRun, getTools, type ChatResponse, type ToolMeta, API_BASE_URL } from '../lib/api';
 import { sendChatMessageStreaming, sendAgentMessageStreaming } from '../lib/sse-client';
+import { parseTarget } from '@tracepilot/shared';
+
+const UI_STATE_KEY = 'tracepilot_ui_state_v1';
 
 type Phase = 'idle' | 'running_playbook' | 'ready' | 'running_agent' | 'awaiting_confirmation';
 
@@ -8,6 +11,7 @@ interface State {
     phase: Phase;
     sessionId: string;
     currentRunId: string | null;
+    currentTarget: string | null; // NEW: explicit target tracking
     conversationHistory: Array<{ role: 'user' | 'assistant'; content: string; timestamp: string }>;
     streamingEvidence: any[];
     streamingMessages: Array<{ role: string; content: string; timestamp: string }>;
@@ -21,6 +25,7 @@ interface State {
         context: 'playbook' | 'agent';
         lastUserMessage?: string;
     } | null;
+    replyTo: { id: string; timestamp: string } | null; // NEW: Reply UX state
     leftTab: string;
     composerText: string;
 }
@@ -40,6 +45,10 @@ type Action =
     | { type: 'SET_COMPOSER_TEXT'; text: string }
     | { type: 'SET_LEFT_TAB'; tab: string }
     | { type: 'FINISH_AGENT' }
+    | { type: 'SET_REPLY_TO'; replyTo: { id: string; timestamp: string } | null } // NEW
+    | { type: 'HYDRATE_BASIC'; data: { sessionId: string; currentRunId: string | null; currentTarget: string | null; phase: Phase; conversationHistory: any[] } } // NEW
+    | { type: 'HYDRATE_FROM_RUN'; run: { runId: string; target: string; evidence: any[]; summary: any } } // NEW
+    | { type: 'RESET_WITH_SESSION'; sessionId: string } // NEW
     | { type: 'RESET' };
 
 const getInitialSessionId = () => {
@@ -54,6 +63,7 @@ const initialState: State = {
     phase: 'idle',
     sessionId: getInitialSessionId(),
     currentRunId: null,
+    currentTarget: null,
     conversationHistory: [],
     streamingEvidence: [],
     streamingMessages: [],
@@ -61,9 +71,29 @@ const initialState: State = {
     result: null,
     error: null,
     pendingConfirmation: null,
+    replyTo: null,
     leftTab: 'summary',
     composerText: '',
 };
+
+function createInitialState(): State {
+    return {
+        phase: 'idle',
+        sessionId: getInitialSessionId(),
+        currentRunId: null,
+        currentTarget: null,
+        conversationHistory: [],
+        streamingEvidence: [],
+        streamingMessages: [],
+        draftAssistant: '',
+        result: null,
+        error: null,
+        pendingConfirmation: null,
+        replyTo: null,
+        leftTab: 'summary',
+        composerText: '',
+    };
+}
 
 function reducer(state: State, action: Action): State {
     switch (action.type) {
@@ -103,6 +133,9 @@ function reducer(state: State, action: Action): State {
                 ...state,
                 phase: 'ready',
                 result: action.result,
+                currentRunId: action.result.runId,
+                currentTarget: (action.result as any).target || state.currentTarget, // Track target
+                streamingEvidence: [], // Clear streaming evidence
                 leftTab: 'summary',
                 conversationHistory: [
                     ...state.conversationHistory,
@@ -142,10 +175,41 @@ function reducer(state: State, action: Action): State {
             return { ...state, leftTab: action.tab };
         case 'FINISH_AGENT':
             return { ...state, phase: 'ready', draftAssistant: '' };
+        case 'SET_REPLY_TO':
+            return { ...state, replyTo: action.replyTo };
+        case 'HYDRATE_BASIC':
+            return {
+                ...state,
+                sessionId: action.data.sessionId,
+                currentRunId: action.data.currentRunId,
+                currentTarget: action.data.currentTarget,
+                phase: action.data.phase === 'running_playbook' || action.data.phase === 'running_agent' ? 'ready' : action.data.phase,
+                conversationHistory: action.data.conversationHistory,
+            };
+        case 'HYDRATE_FROM_RUN':
+            return {
+                ...state,
+                currentRunId: action.run.runId,
+                currentTarget: action.run.target,
+                phase: 'ready',
+                result: {
+                    runId: action.run.runId,
+                    messages: [],
+                    evidence: action.run.evidence,
+                    summary: action.run.summary,
+                },
+                streamingEvidence: action.run.evidence,
+            };
+        case 'RESET_WITH_SESSION':
+            return {
+                ...createInitialState(),
+                sessionId: action.sessionId,
+            };
         case 'RESET':
             const newId = `session_${Date.now()}`;
             localStorage.setItem('tracepilot_session_id', newId);
-            return { ...initialState, sessionId: newId };
+            localStorage.removeItem('tracepilot_ui_state_v1'); // Clear persisted state
+            return { ...createInitialState(), sessionId: newId };
         default:
             return state;
     }
@@ -153,7 +217,7 @@ function reducer(state: State, action: Action): State {
 
 export function ChatPanel() {
     const [state, dispatch] = useReducer(reducer, initialState);
-    const { phase, result, error, currentRunId, conversationHistory, streamingEvidence, streamingMessages, draftAssistant, pendingConfirmation, leftTab, composerText, sessionId } = state;
+    const { phase, result, error, currentRunId, currentTarget, replyTo, conversationHistory, streamingEvidence, streamingMessages, draftAssistant, pendingConfirmation, leftTab, composerText, sessionId } = state;
 
     const [tools, setTools] = useState<ToolMeta[]>([]);
     const [toolsLoading, setToolsLoading] = useState(true);
@@ -174,6 +238,66 @@ export function ChatPanel() {
             .catch((err) => setToolsError(err instanceof Error ? err.message : 'Failed to load capabilities'))
             .finally(() => setToolsLoading(false));
     }, []);
+
+    // Persist UI state to localStorage
+    useEffect(() => {
+        const stateToSave = {
+            sessionId,
+            currentRunId,
+            currentTarget,
+            phase: phase === 'awaiting_confirmation' ? 'ready' : phase, // Don't persist transient states
+            conversationHistory,
+        };
+        localStorage.setItem(UI_STATE_KEY, JSON.stringify(stateToSave));
+    }, [sessionId, currentRunId, currentTarget, phase, conversationHistory]);
+
+    // Hydrate state on mount
+    useEffect(() => {
+        const hydrateState = async () => {
+            const saved = localStorage.getItem(UI_STATE_KEY);
+            if (!saved) return;
+
+            try {
+                const parsed = JSON.parse(saved);
+
+                // Hydrate basic state first
+                dispatch({
+                    type: 'HYDRATE_BASIC',
+                    data: {
+                        sessionId: parsed.sessionId,
+                        currentRunId: parsed.currentRunId,
+                        currentTarget: parsed.currentTarget,
+                        phase: parsed.phase,
+                        conversationHistory: parsed.conversationHistory || []
+                    }
+                });
+
+                // Fetch run details if currentRunId exists
+                if (parsed.currentRunId) {
+                    const run = await getRun(parsed.currentRunId);
+
+                    // Hydrate from run without creating new messages
+                    dispatch({
+                        type: 'HYDRATE_FROM_RUN',
+                        run: {
+                            runId: run.id,
+                            target: run.target,
+                            evidence: run.evidence || [],
+                            summary: run.summary || { whatChecked: [], whatFound: [], nextSteps: [] }
+                        }
+                    });
+                }
+            } catch (err) {
+                // Hydration failed - clean reset
+                console.error('Hydration failed:', err);
+                localStorage.removeItem(UI_STATE_KEY);
+                localStorage.removeItem('tracepilot_session_id');
+                dispatch({ type: 'RESET' });
+            }
+        };
+
+        hydrateState();
+    }, []); // Run once on mount
 
     // Handle example chip click
     const handleExampleClick = (example: string) => {
@@ -198,6 +322,33 @@ export function ChatPanel() {
             return;
         }
 
+        // Clear reply state
+        dispatch({ type: 'SET_REPLY_TO', replyTo: null });
+
+        // Check if message contains a new target
+        const detectedTarget = parseTarget(messageText);
+
+        // Smart intent detection - only auto-reset for diagnostic commands
+        const isDiagnosticIntent =
+            /^(check|test|diagnose|scan|analyze)\s/i.test(messageText.trim()) ||
+            phase === 'idle';
+
+        if (isDiagnosticIntent && detectedTarget && detectedTarget !== currentTarget) {
+            // NEW TARGET DETECTED - start fresh diagnostic
+            const newSessionId = `session_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`;
+            localStorage.setItem('tracepilot_session_id', newSessionId);
+            localStorage.removeItem(UI_STATE_KEY); // Clear stale persisted state
+
+            dispatch({
+                type: 'RESET_WITH_SESSION',
+                sessionId: newSessionId
+            });
+
+            // Pass new sessionId to handlePlaybookStart
+            await handlePlaybookStart(messageText, newSessionId, detectedTarget);
+            return;
+        }
+
         if (phase === 'idle') {
             await handlePlaybookStart(messageText);
         } else {
@@ -205,14 +356,17 @@ export function ChatPanel() {
         }
     };
 
-    const handlePlaybookStart = async (symptom: string) => {
+    const handlePlaybookStart = async (symptom: string, overrideSessionId?: string, detectedTarget?: string | null) => {
+        const useSessionId = overrideSessionId || sessionId;
         dispatch({ type: 'START_PLAYBOOK', symptom });
 
         try {
             let activeRunId: string | null = null; // Local variable to avoid closure staleness
+            let accEvidence: any[] = []; // LOCAL ACCUMULATOR (not state)
+            const evidenceKeys = new Set<string>(); // Track evidence for deduplication
 
             // Always use streaming for playbook now to match the "unified log" experience
-            for await (const event of sendChatMessageStreaming(symptom, sessionId)) {
+            for await (const event of sendChatMessageStreaming(symptom, useSessionId)) {
                 if (event.type === 'run.started') {
                     activeRunId = event.data.runId;
                     dispatch({ type: 'SET_RUN_ID', runId: activeRunId });
@@ -225,13 +379,24 @@ export function ChatPanel() {
                         }
                     });
                 } else if (event.type === 'tool.result') {
-                    dispatch({ type: 'ADD_STREAMING_EVIDENCE', evidence: event.data.evidence });
+                    // Dedupe using same strategy as worker
+                    const evidence = event.data.evidence;
+                    const key = evidence.id || `${evidence.type}:${evidence.title}:${evidence.timestamp}`;
+
+                    if (!evidenceKeys.has(key)) {
+                        accEvidence.push(evidence);
+                        evidenceKeys.add(key);
+
+                        // Also dispatch to state for UI updates
+                        dispatch({ type: 'ADD_STREAMING_EVIDENCE', evidence });
+                    }
                 } else if (event.type === 'agent.summary') {
                     dispatch({
                         type: 'FINISH_PLAYBOOK', result: {
                             runId: activeRunId || 'unknown', // Use local var, not closure
+                            target: (event.data as any).target || detectedTarget || currentTarget || null,
                             messages: [], // Will be handled by history
-                            evidence: streamingEvidence,
+                            evidence: accEvidence, // USE LOCAL ACCUMULATOR
                             summary: event.data,
                         }
                     });

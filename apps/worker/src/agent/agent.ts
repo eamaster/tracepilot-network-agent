@@ -108,11 +108,17 @@ export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnRe
         });
     }
 
-    // **CRITICAL FIX**: Load run data when runId is provided
-    if (runId) {
-        const run = await storage.getRun(runId);
+    // **CRITICAL FIX**: Load run context - try params.runId first, fall back to session.currentRunId
+    const runIdToLoad = runId || session.currentRunId;
+
+    if (runIdToLoad) {
+        const run = await storage.getRun(runIdToLoad);
         if (run) {
-            logger.info('Loading run context into session', { runId, target: run.target });
+            logger.info('Loading run context', {
+                runId: runIdToLoad,
+                source: runId ? 'params' : 'session fallback',
+                target: run.target
+            });
             session.currentRunId = run.id;
             session.target = run.target;
             session.lastSummary = run.summary;
@@ -124,7 +130,7 @@ export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnRe
                 target: session.target
             });
         } else {
-            logger.warn('RunId provided but run not found', { runId });
+            logger.warn('RunId provided but run not found', { runId: runIdToLoad });
         }
     }
 

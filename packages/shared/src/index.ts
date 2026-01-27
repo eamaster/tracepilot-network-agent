@@ -43,3 +43,6 @@ export type { ChatRequest, ChatEvent, Run, ConfirmationRequest, AgentPlan } from
 // Normalizers
 export { normalizeDNSResponses } from './normalizers/dns.js';
 export { mergeIdentityData } from './normalizers/identity.js';
+
+// Utilities
+export { parseTarget } from './target.js';

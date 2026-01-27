@@ -1,5 +1,6 @@
 import type { Env } from '../env.js';
 import type { EvidenceCard } from '@tracepilot/shared';
+import { parseTarget } from '@tracepilot/shared';
 import { Logger } from '../middleware/logging.js';
 import { ToolRegistry } from '../tools/registry.js';
 import { validateTarget } from '../security/ssrf.js';
@@ -267,31 +268,6 @@ export async function runPlaybook(
         messages,
     };
 }
-/**
- * Parse target (domain, IP, or URL) from symptom text
- */
-export function parseTarget(symptom: string): string | null {
-    // Look for URL pattern
-    const urlMatch = symptom.match(/https?:\/\/[^\s]+/i);
-    if (urlMatch) {
-        return urlMatch[0];
-    }
-
-    // Look for domain pattern
-    const domainMatch = symptom.match(/\b([a-z0-9-]+\.)+[a-z]{2,}\b/i);
-    if (domainMatch) {
-        return domainMatch[0];
-    }
-
-    // Look for IP pattern
-    const ipMatch = symptom.match(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
-    if (ipMatch) {
-        return ipMatch[0];
-    }
-
-    return null;
-}
-
 /**
  * Helper: Extract diagnostic signals from evidence cards
  */
