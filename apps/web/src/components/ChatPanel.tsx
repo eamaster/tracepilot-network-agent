@@ -2,7 +2,6 @@ import { useReducer, useEffect, useRef, useState } from 'react';
 import { getReport, getRun, getTools, type ChatResponse, type ToolMeta, API_BASE_URL } from '../lib/api';
 import { sendChatMessageStreaming, sendAgentMessageStreaming } from '../lib/sse-client';
 import type { ChatEvent } from '@tracepilot/shared';
-import { ConfirmModal } from './ConfirmModal';
 
 type Phase = 'idle' | 'running_playbook' | 'ready' | 'running_agent' | 'awaiting_confirmation';
 
@@ -196,7 +195,7 @@ export function ChatPanel() {
 
     const onSendMessage = async (text?: string) => {
         const messageText = text || composerText;
-        if (!messageText.trim() || phase === 'running_playbook' || phase === 'running_agent') {
+        if (!messageText.trim() || phase === 'running_playbook' || phase === 'running_agent' || phase === 'awaiting_confirmation') {
             return;
         }
 
@@ -211,9 +210,44 @@ export function ChatPanel() {
         dispatch({ type: 'START_PLAYBOOK', symptom });
 
         try {
+            let activeRunId: string | null = null; // Local variable to avoid closure staleness
+
             // Always use streaming for playbook now to match the "unified log" experience
             for await (const event of sendChatMessageStreaming(symptom, sessionId)) {
-                handleStreamEvent(event);
+                if (event.type === 'run.started') {
+                    activeRunId = event.data.runId;
+                    dispatch({ type: 'SET_RUN_ID', runId: activeRunId });
+                } else if (event.type === 'assistant.delta') {
+                    dispatch({
+                        type: 'ADD_STREAMING_MSG', msg: {
+                            role: 'assistant',
+                            content: event.data.text,
+                            timestamp: new Date().toISOString()
+                        }
+                    });
+                } else if (event.type === 'tool.result') {
+                    dispatch({ type: 'ADD_STREAMING_EVIDENCE', evidence: event.data.evidence });
+                } else if (event.type === 'agent.summary') {
+                    dispatch({
+                        type: 'FINISH_PLAYBOOK', result: {
+                            runId: activeRunId || 'unknown', // Use local var, not closure
+                            messages: [], // Will be handled by history
+                            evidence: streamingEvidence,
+                            summary: event.data,
+                        }
+                    });
+                } else if (event.type === 'agent.needs_confirmation') {
+                    dispatch({
+                        type: 'REQUEST_CONFIRMATION', data: {
+                            tools: event.data.tools,
+                            estimatedCost: event.data.estimatedCost,
+                            reason: event.data.reason,
+                            context: 'playbook'
+                        }
+                    });
+                } else if (event.type === 'error') {
+                    dispatch({ type: 'SET_ERROR', error: event.data.message });
+                }
             }
         } catch (err) {
             dispatch({ type: 'SET_ERROR', error: err instanceof Error ? err.message : 'Diagnostics failed' });
@@ -292,42 +326,6 @@ export function ChatPanel() {
         }
     };
 
-    function handleStreamEvent(event: ChatEvent) {
-        if (event.type === 'run.started') {
-            dispatch({ type: 'SET_RUN_ID', runId: event.data.runId });
-        } else if (event.type === 'assistant.delta') {
-            dispatch({
-                type: 'ADD_STREAMING_MSG', msg: {
-                    role: 'assistant',
-                    content: event.data.text,
-                    timestamp: new Date().toISOString()
-                }
-            });
-        } else if (event.type === 'tool.result') {
-            dispatch({ type: 'ADD_STREAMING_EVIDENCE', evidence: event.data.evidence });
-        } else if (event.type === 'agent.summary') {
-            dispatch({
-                type: 'FINISH_PLAYBOOK', result: {
-                    runId: currentRunId || 'unknown',
-                    messages: [], // Will be handled by history
-                    evidence: streamingEvidence,
-                    summary: event.data,
-                }
-            });
-        } else if (event.type === 'agent.needs_confirmation') {
-            dispatch({
-                type: 'REQUEST_CONFIRMATION', data: {
-                    tools: event.data.tools,
-                    estimatedCost: event.data.estimatedCost,
-                    reason: event.data.reason,
-                    context: 'playbook'
-                }
-            });
-        } else if (event.type === 'error') {
-            dispatch({ type: 'SET_ERROR', error: event.data.message });
-        }
-    }
-
     const handleDownloadReport = async () => {
         if (!result) return;
 
@@ -400,6 +398,14 @@ export function ChatPanel() {
     };
 
     const handleCancelConfirm = () => {
+        dispatch({
+            type: 'ADD_TO_HISTORY',
+            msg: {
+                role: 'assistant',
+                content: 'Okay — I won\'t run deep tests.',
+                timestamp: new Date().toISOString()
+            }
+        });
         dispatch({ type: 'CANCEL_CONFIRMATION' });
     };
 
@@ -831,24 +837,7 @@ export function ChatPanel() {
                     {conversationHistory.map((msg, idx) => (
                         <div key={idx} className={`message-bubble ${msg.role}`}>
                             <div className="message-header">
-                                <div className="header-info">
-                                    {msg.role === 'assistant' ? 'TracePilot' : 'You'} • {new Date(msg.timestamp).toLocaleTimeString()}
-                                </div>
-                                {msg.role === 'assistant' && (
-                                    <button
-                                        className="reply-btn"
-                                        onClick={() => {
-                                            const snippet = msg.content.length > 60
-                                                ? msg.content.substring(0, 60) + '...'
-                                                : msg.content;
-                                            dispatch({ type: 'SET_COMPOSER_TEXT', text: `> ${snippet}\n` });
-                                            inputRef.current?.focus();
-                                        }}
-                                        title="Reply to this message"
-                                    >
-                                        Reply
-                                    </button>
-                                )}
+                                {msg.role === 'assistant' ? 'TracePilot' : 'You'} • {new Date(msg.timestamp).toLocaleTimeString()}
                             </div>
                             <div className="message-content">{msg.content}</div>
                         </div>
@@ -861,27 +850,72 @@ export function ChatPanel() {
                             <div className="message-content">{draftAssistant}</div>
                         </div>
                     )}
+
+                    {/* Inline Confirmation Card (replaces modal) */}
+                    {pendingConfirmation && (
+                        <div className="message-bubble assistant confirmation-card">
+                            <div className="message-header">TracePilot • Confirmation Required</div>
+                            <div className="message-content">
+                                <h4>🔍 Deep Test Confirmation Required</h4>
+                                <p><strong>Reason:</strong> {pendingConfirmation.reason}</p>
+                                <div className="confirmation-tools">
+                                    <strong>Tools to run:</strong>
+                                    <ul>
+                                        {pendingConfirmation.tools.map((tool, idx) => (
+                                            <li key={idx}>{tool}</li>
+                                        ))}
+                                    </ul>
+                                </div>
+                                {pendingConfirmation.estimatedCost && (
+                                    <p className="confirmation-cost">
+                                        <strong>Estimated cost:</strong> {pendingConfirmation.estimatedCost}
+                                    </p>
+                                )}
+                                <div className="confirmation-buttons">
+                                    <button
+                                        className="confirm-btn"
+                                        onClick={handleConfirm}
+                                    >
+                                        ✅ Confirm & Run
+                                    </button>
+                                    <button
+                                        className="cancel-btn"
+                                        onClick={handleCancelConfirm}
+                                    >
+                                        ❌ Cancel
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     <div ref={conversationEndRef} />
                 </div>
 
                 {/* Single Unified Composer */}
                 <form
                     onSubmit={(e) => { e.preventDefault(); onSendMessage(); }}
-                    className={`composer-container ${phase === 'running_playbook' || phase === 'running_agent' ? 'disabled' : ''}`}
+                    className={`composer-container ${phase === 'running_playbook' || phase === 'running_agent' || phase === 'awaiting_confirmation' ? 'disabled' : ''}`}
                 >
                     <input
                         ref={inputRef}
                         type="text"
                         value={composerText}
                         onChange={(e) => dispatch({ type: 'SET_COMPOSER_TEXT', text: e.target.value })}
-                        placeholder={phase === 'idle' ? "Enter a domain, IP, or URL..." : "Ask a follow-up or request deeper checks..."}
+                        placeholder={
+                            phase === 'awaiting_confirmation'
+                                ? "Confirm or cancel the deep test request above…"
+                                : phase === 'idle'
+                                    ? "Enter a domain, IP, or URL..."
+                                    : "Ask a follow-up or request deeper checks..."
+                        }
                         className="composer-input"
-                        disabled={phase === 'running_playbook' || phase === 'running_agent'}
+                        disabled={phase === 'running_playbook' || phase === 'running_agent' || phase === 'awaiting_confirmation'}
                     />
                     <button
                         type="submit"
                         className="composer-submit"
-                        disabled={phase === 'running_playbook' || phase === 'running_agent' || !composerText.trim()}
+                        disabled={phase === 'running_playbook' || phase === 'running_agent' || phase === 'awaiting_confirmation' || !composerText.trim()}
                     >
                         {phase.startsWith('running') ? 'Processing...' : 'Send'}
                     </button>
@@ -895,17 +929,6 @@ export function ChatPanel() {
                 </p>
                 <p>TracePilot is a demo/non-commercial project.</p>
             </footer>
-
-            {/* Confirmation modal for deep tests */}
-            {pendingConfirmation && (
-                <ConfirmModal
-                    tools={pendingConfirmation.tools}
-                    estimatedCost={pendingConfirmation.estimatedCost}
-                    reason={pendingConfirmation.reason}
-                    onConfirm={handleConfirm}
-                    onCancel={handleCancelConfirm}
-                />
-            )}
 
         </div>
     );

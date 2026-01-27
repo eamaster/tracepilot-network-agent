@@ -607,28 +607,9 @@ body {
 }
 
 .message-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
   font-size: 0.8rem;
   margin-bottom: 0.4rem;
   opacity: 0.8;
-}
-
-.reply-btn {
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: var(--primary-color);
-  padding: 2px 8px;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.7rem;
-  transition: all 0.2s;
-}
-
-.reply-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: var(--primary-color);
 }
 
 .tool-meta {
@@ -665,6 +646,75 @@ body {
   background: rgba(0, 102, 255, 0.1);
   color: var(--primary);
   border: 1px solid var(--primary);
+}
+
+/* Inline Confirmation Card */
+.confirmation-card {
+  background: rgba(255, 187, 51, 0.1) !important;
+  border: 2px solid var(--warning) !important;
+}
+
+.confirmation-card h4 {
+  margin: 0 0 0.75rem 0;
+  color: var(--warning);
+  font-size: 1rem;
+}
+
+.confirmation-tools {
+  margin: 0.75rem 0;
+}
+
+.confirmation-tools ul {
+  margin: 0.5rem 0;
+  padding-left: 1.5rem;
+}
+
+.confirmation-tools li {
+  margin: 0.25rem 0;
+  color: var(--text);
+}
+
+.confirmation-cost {
+  margin: 0.75rem 0;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}
+
+.confirmation-buttons {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.confirm-btn,
+.cancel-btn {
+  flex: 1;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+  border: none;
+}
+
+.confirm-btn {
+  background: var(--success);
+  color: white;
+}
+
+.confirm-btn:hover {
+  background: var(--success);
+  filter: brightness(1.1);
+}
+
+.cancel-btn {
+  background: var(--bg-lighter);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.cancel-btn:hover {
+  background: var(--bg);
 }
 
 /* Deep note */

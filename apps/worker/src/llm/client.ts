@@ -45,12 +45,14 @@ export async function callLLM(params: {
     // Convert messages to Gemini format
     const geminiMessages: LLMMessage[] = [];
 
-    // Combine system prompt with first user message for Gemini
+    // Combine system prompt with any system messages from input
     let systemInstruction = systemPrompt;
 
     for (const msg of messages) {
         if (msg.role === 'system') {
-            continue; // Skip - already in systemInstruction
+            // Concatenate all system messages
+            systemInstruction += '\n\n' + msg.content;
+            continue;
         }
         geminiMessages.push({
             role: msg.role === 'assistant' ? 'model' : 'user',

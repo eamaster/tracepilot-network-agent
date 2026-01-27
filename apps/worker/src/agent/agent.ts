@@ -1,7 +1,7 @@
 import type { Env } from '../env.js';
 import { Logger } from '../middleware/logging.js';
 import { ToolRegistry } from '../tools/registry.js';
-import type { IStorage } from '../storage/kv-storage.js';
+import type { IStorage, Session } from '../storage/kv-storage.js';
 import { callLLM, callLLMSynthesis } from '../llm/client.js';
 import { validateTarget } from '../security/ssrf.js';
 import { SSEEncoder } from '../utils/sse.js';
@@ -34,12 +34,59 @@ export interface AgentTurnResult {
 }
 
 /**
+ * Merge evidence arrays with robust deduplication
+ * Prefers evidence.id when present, falls back to composite key
+ */
+function mergeEvidence(sessionEvidence: any[], runEvidence: any[]): any[] {
+    const merged = [...sessionEvidence];
+    const seen = new Set(
+        sessionEvidence.map(e => e.id || `${e.type}:${e.title}:${e.timestamp}`)
+    );
+
+    for (const evidence of runEvidence) {
+        const key = evidence.id || `${evidence.type}:${evidence.title}:${evidence.timestamp}`;
+        if (!seen.has(key)) {
+            merged.push(evidence);
+            seen.add(key);
+        }
+    }
+    return merged;
+}
+
+/**
+ * Build system context message with current target and run state
+ */
+function buildSystemContext(session: Session): string {
+    let context = 'SYSTEM CONTEXT:\n';
+
+    if (session.target) {
+        context += `- Current target: ${session.target}\n`;
+    } else {
+        context += '- Current target: none\n';
+    }
+
+    if (session.currentRunId) {
+        context += `- Current runId: ${session.currentRunId}\n`;
+    }
+
+    if (session.lastSummary) {
+        context += `- Previous findings: ${session.lastSummary.whatFound.join('; ')}\n`;
+    }
+
+    if (session.evidence.length > 0) {
+        context += `- Evidence available: ${session.evidence.length} items\n`;
+    }
+
+    return context;
+}
+
+/**
  * Run a single agent turn (JSON mode)
  */
 export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnResult> {
-    const { sessionId, message, confirmedTools, env, toolRegistry, storage, logger } = params;
+    const { sessionId, message, runId, confirmedTools, env, toolRegistry, storage, logger } = params;
 
-    logger.info('Agent turn started', { sessionId, messageLength: message.length });
+    logger.info('Agent turn started', { sessionId, runId, messageLength: message.length });
 
     // Load or create session
     let session = await storage.getSession(sessionId);
@@ -56,8 +103,29 @@ export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnRe
         logger.info('Loaded existing session', {
             sessionId,
             historyLength: session.conversationHistory.length,
-            evidenceCount: session.evidence.length
+            evidenceCount: session.evidence.length,
+            target: session.target
         });
+    }
+
+    // **CRITICAL FIX**: Load run data when runId is provided
+    if (runId) {
+        const run = await storage.getRun(runId);
+        if (run) {
+            logger.info('Loading run context into session', { runId, target: run.target });
+            session.currentRunId = run.id;
+            session.target = run.target;
+            session.lastSummary = run.summary;
+
+            // Merge run evidence into session evidence (robust deduplication)
+            session.evidence = mergeEvidence(session.evidence, run.evidence);
+            logger.info('Run context merged', {
+                evidenceCount: session.evidence.length,
+                target: session.target
+            });
+        } else {
+            logger.warn('RunId provided but run not found', { runId });
+        }
     }
 
     // Append user message to conversation
@@ -70,11 +138,17 @@ export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnRe
     // Build tool catalog dynamically from ToolRegistry
     const toolCatalog = toolRegistry.getAllDefinitions();
 
-    // Prepare messages for LLM
-    const llmMessages = session.conversationHistory.map((msg) => ({
-        role: msg.role as 'user' | 'assistant',
-        content: msg.content,
-    }));
+    // Build system context message with current target and run info
+    const systemContext = buildSystemContext(session);
+
+    // Prepare messages for LLM (include system context as first message)
+    const llmMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+        { role: 'system', content: systemContext },
+        ...session.conversationHistory.map((msg) => ({
+            role: msg.role as 'user' | 'assistant',
+            content: msg.content,
+        }))
+    ];
 
     // Call LLM to generate plan
     let plan: AgentPlan;
@@ -166,6 +240,12 @@ export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnRe
                 // Deep tool needs confirmation
                 deepToolsRequested.push(toolName);
                 continue;
+            }
+
+            // Auto-fill missing tool targets from session
+            if (!input.target && session.target) {
+                input.target = session.target;
+                logger.info('Auto-filled tool target from session', { toolName, target: session.target });
             }
 
             // Validate and execute tool
@@ -267,9 +347,9 @@ export async function runAgentTurnStreaming(
     params: AgentTurnParams,
     writer: WritableStreamDefaultWriter<string>
 ): Promise<void> {
-    const { sessionId, message, confirmedTools, env, toolRegistry, storage, logger } = params;
+    const { sessionId, message, runId, confirmedTools, env, toolRegistry, storage, logger } = params;
 
-    logger.info('Agent turn streaming started', { sessionId });
+    logger.info('Agent turn streaming started', { sessionId, runId });
 
     try {
         // Emit session started
@@ -295,8 +375,29 @@ export async function runAgentTurnStreaming(
             logger.info('Worker: session loaded successfully', {
                 sessionId,
                 historyLen: session.conversationHistory.length,
-                evidenceCount: session.evidence.length
+                evidenceCount: session.evidence.length,
+                target: session.target
             });
+        }
+
+        // **CRITICAL FIX**: Load run data when runId is provided (same as non-streaming)
+        if (runId) {
+            const run = await storage.getRun(runId);
+            if (run) {
+                logger.info('Loading run context into session (streaming)', { runId, target: run.target });
+                session.currentRunId = run.id;
+                session.target = run.target;
+                session.lastSummary = run.summary;
+
+                // Merge run evidence into session evidence
+                session.evidence = mergeEvidence(session.evidence, run.evidence);
+                logger.info('Run context merged (streaming)', {
+                    evidenceCount: session.evidence.length,
+                    target: session.target
+                });
+            } else {
+                logger.warn('RunId provided but run not found (streaming)', { runId });
+            }
         }
 
         // Append user message
@@ -309,11 +410,17 @@ export async function runAgentTurnStreaming(
         // Build tool catalog
         const toolCatalog = toolRegistry.getAllDefinitions();
 
-        // Prepare LLM messages
-        const llmMessages = session.conversationHistory.map((msg) => ({
-            role: msg.role as 'user' | 'assistant',
-            content: msg.content,
-        }));
+        // Build system context message
+        const systemContext = buildSystemContext(session);
+
+        // Prepare LLM messages (with system context)
+        const llmMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+            { role: 'system', content: systemContext },
+            ...session.conversationHistory.map((msg) => ({
+                role: msg.role as 'user' | 'assistant',
+                content: msg.content,
+            }))
+        ];
 
         // Call LLM
         let plan: AgentPlan;
@@ -431,6 +538,12 @@ export async function runAgentTurnStreaming(
                 if (isDeep && (!confirmedTools || !confirmedTools.includes(toolName))) {
                     deepToolsRequested.push(toolName);
                     continue;
+                }
+
+                // Auto-fill missing tool targets from session (same as non-streaming)
+                if (!input.target && session.target) {
+                    input.target = session.target;
+                    logger.info('Auto-filled tool target from session (streaming)', { toolName, target: session.target });
                 }
 
                 // Emit tool.started

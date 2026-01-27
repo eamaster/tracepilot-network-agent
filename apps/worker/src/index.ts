@@ -606,6 +606,7 @@ async function handleDeepConfirm(
         const confirmRequest = z
             .object({
                 runId: z.string(),
+                sessionId: z.string().optional(),
                 confirmed: z.boolean(),
                 tools: z.array(z.string()),
             })
@@ -613,6 +614,7 @@ async function handleDeepConfirm(
 
         logger.info('Deep tools confirm request', {
             runId: confirmRequest.runId,
+            sessionId: confirmRequest.sessionId,
             confirmed: confirmRequest.confirmed,
             tools: confirmRequest.tools,
         });
@@ -860,6 +862,39 @@ async function handleDeepConfirm(
 
         run.updatedAt = new Date().toISOString();
         await storage.saveRun(confirmRequest.runId, run);
+
+        // Sync session with deep confirm results (if sessionId provided)
+        if (confirmRequest.sessionId) {
+            const session = await storage.getSession(confirmRequest.sessionId);
+            if (session) {
+                logger.info('Syncing session with deep confirm results', {
+                    sessionId: confirmRequest.sessionId,
+                    runId: confirmRequest.runId
+                });
+
+                session.currentRunId = run.id;
+                session.target = run.target;
+
+                // Merge evidence using same helper as agent.ts
+                // (Inline implementation to avoid circular dependency)
+                const merged = [...session.evidence];
+                const seen = new Set(session.evidence.map(e => e.id || `${e.type}:${e.title}:${e.timestamp}`));
+                for (const evidence of run.evidence) {
+                    const key = evidence.id || `${evidence.type}:${evidence.title}:${evidence.timestamp}`;
+                    if (!seen.has(key)) {
+                        merged.push(evidence);
+                        seen.add(key);
+                    }
+                }
+                session.evidence = merged;
+
+                await storage.saveSession(confirmRequest.sessionId, session);
+                logger.info('Session synced with deep confirm', {
+                    sessionId: confirmRequest.sessionId,
+                    evidenceCount: session.evidence.length
+                });
+            }
+        }
 
         logger.info('Deep tools processed', {
             runId: confirmRequest.runId,

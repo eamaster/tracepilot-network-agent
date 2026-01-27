@@ -16,7 +16,13 @@ export interface Session {
         timestamp: string;
     }>;
     currentRunId?: string; // Link to active run if any
+    target?: string; // Current diagnostic target (domain, IP, URL)
     evidence: any[]; // Cumulative evidence across conversation (EvidenceCard[])
+    lastSummary?: { // Cache of last playbook summary
+        whatChecked: string[];
+        whatFound: string[];
+        nextSteps: string[];
+    };
 }
 
 export interface IStorage {
