@@ -116,6 +116,81 @@ export async function callLLM(params: {
 }
 
 /**
+ * Call LLM to synthesize tool results into a natural language answer
+ */
+export async function callLLMSynthesis(params: {
+    messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+    evidence: any[];
+    env: Env;
+    logger: Logger;
+}): Promise<string> {
+    const { messages, evidence, env, logger } = params;
+
+    if (!env.GEMINI_API_KEY) {
+        throw new Error('Synthesis requires GEMINI_API_KEY');
+    }
+
+    const model = env.GEMINI_MODEL || 'gemini-3-flash-preview';
+    const systemInstruction = buildSynthesisPrompt();
+
+    // Convert history to Gemini format
+    const contents: LLMMessage[] = messages.map((msg) => ({
+        role: msg.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: msg.content }],
+    }));
+
+    // Add evidence as a context message from the "user" (system-like)
+    contents.push({
+        role: 'user',
+        parts: [
+            {
+                text: `SYSTEM NOTE: The following evidence has been gathered. Use it to answer the user's question. Output ONLY a JSON object with "action": "assistant_response" and "content".\n\nEVIDENCE:\n${JSON.stringify(evidence, null, 2)}`,
+            },
+        ],
+    });
+
+    try {
+        const response = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`,
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    systemInstruction: { parts: [{ text: systemInstruction }] },
+                    contents,
+                    generationConfig: {
+                        temperature: 0.3, // Lower temperature for factual synthesis
+                        maxOutputTokens: 1000,
+                        responseMimeType: 'application/json',
+                    },
+                }),
+                // @ts-ignore
+                cf: { resolveOverride: 'generativelanguage.googleapis.com' },
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error(`Gemini synthesis error: ${response.status}`);
+        }
+
+        const data = await response.json() as any;
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+        if (!text) throw new Error('Empty synthesis response');
+
+        const plan = JSON.parse(text) as AgentPlan;
+        if (plan.action === 'assistant_response') {
+            return plan.content;
+        }
+
+        return 'I have analyzed the evidence but could not formulate a clear response.';
+    } catch (error) {
+        logger.error('Synthesis failed', { error: String(error) });
+        return 'I encountered an error while analyzing the diagnostic results.';
+    }
+}
+
+/**
  * Build system prompt with tool catalog and output schema instructions
  */
 function buildSystemPrompt(toolCatalog: ToolDefinition[]): string {
@@ -183,6 +258,18 @@ You MUST respond with valid JSON in ONE of these formats:
 }
 \`\`\`
 
+4. **Trigger app actions (UI changes/actions):**
+\`\`\`json
+{
+  "action": "app_actions",
+  "actions": [
+    { "type": "download_report", "params": {} },
+    { "type": "new_diagnostic", "params": {} }
+  ]
+}
+\`\`\`
+
+
 **Important rules:**
 - NEVER request URLs directly - only use approved tool names
 - Deep tools require user confirmation - use sparingly and explain why
@@ -191,4 +278,24 @@ You MUST respond with valid JSON in ONE of these formats:
 - Do NOT output meta messages like "Gathered X pieces of evidence" or "Running tool Y"
 - Tool execution is handled by the system - only request tools in JSON format
 - Output ONLY valid JSON, no extra text`;
+}
+
+/**
+ * Build a system prompt for the synthesis pass
+ */
+function buildSynthesisPrompt(): string {
+    return `You are TracePilot, an expert network troubleshooting assistant.
+Your task is to synthesize diagnostic evidence into a clear, helpful, and natural language response for the user.
+
+**Rules:**
+- Use the provided EVIDENCE to answer the user's question accurately.
+- Be technical but accessible.
+- Explain WHAT you found and WHY it matters.
+- Suggest discrete next steps.
+- Do NOT request more tools.
+- Output ONLY valid JSON in this exact format:
+{
+  "action": "assistant_response",
+  "content": "Your natural language answer here"
+}`;
 }

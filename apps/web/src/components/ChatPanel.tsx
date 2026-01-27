@@ -1,46 +1,163 @@
-import { useState, useEffect, useRef } from 'react';
-import { sendChatMessage, getReport, getRun, getTools, type ChatResponse, type ToolMeta, API_BASE_URL } from '../lib/api';
+import { useReducer, useEffect, useRef, useState } from 'react';
+import { getReport, getRun, getTools, type ChatResponse, type ToolMeta, API_BASE_URL } from '../lib/api';
 import { sendChatMessageStreaming, sendAgentMessageStreaming } from '../lib/sse-client';
 import type { ChatEvent } from '@tracepilot/shared';
 import { ConfirmModal } from './ConfirmModal';
 
+type Phase = 'idle' | 'running_playbook' | 'ready' | 'running_agent' | 'awaiting_confirmation';
+
+interface State {
+    phase: Phase;
+    sessionId: string;
+    currentRunId: string | null;
+    conversationHistory: Array<{ role: 'user' | 'assistant'; content: string; timestamp: string }>;
+    streamingEvidence: any[];
+    streamingMessages: Array<{ role: string; content: string; timestamp: string }>;
+    draftAssistant: string;
+    result: ChatResponse | null;
+    error: string | null;
+    pendingConfirmation: {
+        tools: string[];
+        reason: string;
+        estimatedCost?: string;
+        context: 'playbook' | 'agent';
+        lastUserMessage?: string;
+    } | null;
+    leftTab: string;
+    composerText: string;
+}
+
+type Action =
+    | { type: 'START_PLAYBOOK'; symptom: string }
+    | { type: 'SET_RUN_ID'; runId: string }
+    | { type: 'ADD_STREAMING_MSG'; msg: { role: string; content: string; timestamp: string } }
+    | { type: 'ADD_STREAMING_EVIDENCE'; evidence: any }
+    | { type: 'FINISH_PLAYBOOK'; result: ChatResponse }
+    | { type: 'START_AGENT'; content: string }
+    | { type: 'SET_DRAFT_ASSISTANT'; text: string }
+    | { type: 'ADD_TO_HISTORY'; msg: { role: 'user' | 'assistant'; content: string; timestamp: string } }
+    | { type: 'REQUEST_CONFIRMATION'; data: NonNullable<State['pendingConfirmation']> }
+    | { type: 'CANCEL_CONFIRMATION' }
+    | { type: 'SET_ERROR'; error: string }
+    | { type: 'SET_COMPOSER_TEXT'; text: string }
+    | { type: 'SET_LEFT_TAB'; tab: string }
+    | { type: 'FINISH_AGENT' }
+    | { type: 'RESET' };
+
+const initialState: State = {
+    phase: 'idle',
+    sessionId: `session_${Date.now()}`,
+    currentRunId: null,
+    conversationHistory: [],
+    streamingEvidence: [],
+    streamingMessages: [],
+    draftAssistant: '',
+    result: null,
+    error: null,
+    pendingConfirmation: null,
+    leftTab: 'summary',
+    composerText: '',
+};
+
+function reducer(state: State, action: Action): State {
+    switch (action.type) {
+        case 'START_PLAYBOOK':
+            return {
+                ...state,
+                phase: 'running_playbook',
+                currentRunId: null,
+                conversationHistory: [{ role: 'user', content: action.symptom, timestamp: new Date().toISOString() }],
+                streamingEvidence: [],
+                streamingMessages: [],
+                result: null,
+                error: null,
+                leftTab: 'log',
+                composerText: '',
+            };
+        case 'SET_RUN_ID':
+            return { ...state, currentRunId: action.runId };
+        case 'ADD_STREAMING_MSG':
+            return { ...state, streamingMessages: [...state.streamingMessages, action.msg] };
+        case 'ADD_STREAMING_EVIDENCE':
+            const newState = {
+                ...state,
+                streamingEvidence: [...state.streamingEvidence, action.evidence]
+            };
+            if (state.result) {
+                newState.result = {
+                    ...state.result,
+                    evidence: [...state.result.evidence, action.evidence]
+                };
+            }
+            return newState;
+        case 'FINISH_PLAYBOOK':
+            const playbookSummary = `I've analyzed the target. Here is what I found:\n\n` +
+                action.result.summary.whatFound.map(f => `- ${f}`).join('\n');
+            return {
+                ...state,
+                phase: 'ready',
+                result: action.result,
+                leftTab: 'summary',
+                conversationHistory: [
+                    ...state.conversationHistory,
+                    { role: 'assistant', content: playbookSummary, timestamp: new Date().toISOString() }
+                ]
+            };
+        case 'START_AGENT':
+            return {
+                ...state,
+                phase: 'running_agent',
+                draftAssistant: '',
+                error: null,
+                composerText: '',
+                conversationHistory: [
+                    ...state.conversationHistory,
+                    { role: 'user', content: action.content, timestamp: new Date().toISOString() }
+                ]
+            };
+        case 'SET_DRAFT_ASSISTANT':
+            return { ...state, draftAssistant: action.text };
+        case 'ADD_TO_HISTORY':
+            return {
+                ...state,
+                phase: 'ready',
+                conversationHistory: [...state.conversationHistory, action.msg],
+                draftAssistant: action.msg.role === 'assistant' ? '' : state.draftAssistant
+            };
+        case 'REQUEST_CONFIRMATION':
+            return { ...state, phase: 'awaiting_confirmation', pendingConfirmation: action.data };
+        case 'CANCEL_CONFIRMATION':
+            return { ...state, phase: state.result ? 'ready' : 'idle', pendingConfirmation: null };
+        case 'SET_ERROR':
+            return { ...state, error: action.error, phase: state.result ? 'ready' : 'idle' };
+        case 'SET_COMPOSER_TEXT':
+            return { ...state, composerText: action.text };
+        case 'SET_LEFT_TAB':
+            return { ...state, leftTab: action.tab };
+        case 'FINISH_AGENT':
+            return { ...state, phase: 'ready', draftAssistant: '' };
+        case 'RESET':
+            return { ...initialState, sessionId: `session_${Date.now()}` };
+        default:
+            return state;
+    }
+}
+
 export function ChatPanel() {
-    const [symptom, setSymptom] = useState('');
-    const [loading, setLoading] = useState(false);
-    const [result, setResult] = useState<ChatResponse | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    const useStreaming = false; // Disable streaming for MVP
-    const [currentRunId, setCurrentRunId] = useState<string | null>(null);
-    const [streamingMessages, setStreamingMessages] = useState<Array<{ role: string; content: string; timestamp: string }>>([]);
-    const [streamingEvidence, setStreamingEvidence] = useState<any[]>([]);
-    const [deepToolsLoading, setDeepToolsLoading] = useState(false);
+    const [state, dispatch] = useReducer(reducer, initialState);
+    const { phase, result, error, currentRunId, conversationHistory, streamingEvidence, streamingMessages, draftAssistant, pendingConfirmation, leftTab, composerText, sessionId } = state;
 
-    // Agent mode state (multi-turn conversation)
-    const [sessionId] = useState<string>(() => `session_${Date.now()}`);
-    const [conversationHistory, setConversationHistory] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
-    const [followUpMessage, setFollowUpMessage] = useState('');
-    const [agentLoading, setAgentLoading] = useState(false);
-    const [draftAssistant, setDraftAssistant] = useState<string>(''); // For incremental assistant rendering
-
-    // Onboarding state
     const [tools, setTools] = useState<ToolMeta[]>([]);
     const [toolsLoading, setToolsLoading] = useState(true);
     const [toolsError, setToolsError] = useState<string | null>(null);
+    const [deepToolsLoading, setDeepToolsLoading] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
+    const conversationEndRef = useRef<HTMLDivElement>(null);
 
-    // Confirmation modal state
-    const [showConfirmModal, setShowConfirmModal] = useState(false);
-    const [confirmationData, setConfirmationData] = useState<{
-        tools: string[];
-        estimatedCost?: string;
-        reason: string;
-    } | null>(null);
-    const [confirmContext, setConfirmContext] = useState<'playbook' | 'agent'>('playbook');
-    const [lastUserMessage, setLastUserMessage] = useState<string>(''); // For agent confirmation resend
-
-    // Left panel tab state
-    type LeftTab = 'summary' | 'log' | 'actions';
-    const [leftTab, setLeftTab] = useState<LeftTab>('summary');
+    // Auto-scroll conversation
+    useEffect(() => {
+        conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, [conversationHistory, draftAssistant]);
 
     // Fetch tools on mount
     useEffect(() => {
@@ -52,7 +169,7 @@ export function ChatPanel() {
 
     // Handle example chip click
     const handleExampleClick = (example: string) => {
-        setSymptom(example);
+        dispatch({ type: 'SET_COMPOSER_TEXT', text: example });
         inputRef.current?.focus();
     };
 
@@ -67,194 +184,41 @@ export function ChatPanel() {
         return `~${seconds}s`;
     };
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-
-        if (!symptom.trim()) {
+    const onSendMessage = async (text?: string) => {
+        const messageText = text || composerText;
+        if (!messageText.trim() || phase === 'running_playbook' || phase === 'running_agent') {
             return;
         }
 
-        setLoading(true);
-        setError(null);
-        setResult(null);
-        setCurrentRunId(null);
-        setStreamingMessages([]);
-        setStreamingEvidence([]);
-        setLeftTab(useStreaming ? 'log' : 'summary'); // Default to log for streaming, summary otherwise
-
-        if (useStreaming) {
-            try {
-                // Streaming mode
-                for await (const event of sendChatMessageStreaming(symptom)) {
-                    handleStreamEvent(event);
-                }
-            } catch (err) {
-                // Fallback to JSON mode
-                console.warn('Streaming failed, falling back to JSON', err);
-                try {
-                    const response = await sendChatMessage(symptom);
-                    setResult(response);
-                } catch (jsonErr) {
-                    setError(jsonErr instanceof Error ? jsonErr.message : 'Diagnostics failed');
-                }
-            } finally {
-                setLoading(false);
-            }
+        if (phase === 'idle') {
+            await handlePlaybookStart(messageText);
         } else {
-            // Non-streaming mode (existing behavior)
-            try {
-                // Run playbook with sessionId for session seeding
-                const response = await sendChatMessage(symptom, sessionId);
-                setResult(response);
-                // Store runId for deep diagnostics
-                if (response.runId) {
-                    setCurrentRunId(response.runId);
-                }
-            } catch (err) {
-                setError(err instanceof Error ? err.message : 'An error occurred');
-            } finally {
-                setLoading(false);
+            await handleAgentTurn(messageText);
+        }
+    };
+
+    const handlePlaybookStart = async (symptom: string) => {
+        dispatch({ type: 'START_PLAYBOOK', symptom });
+
+        try {
+            // Always use streaming for playbook now to match the "unified log" experience
+            for await (const event of sendChatMessageStreaming(symptom, sessionId)) {
+                handleStreamEvent(event);
             }
-        }
-    };
-
-    function handleStreamEvent(event: ChatEvent) {
-        if (event.type === 'run.started') {
-            // Capture runId immediately
-            setCurrentRunId(event.data.runId);
-        } else if (event.type === 'assistant.delta') {
-            // Append message incrementally
-            setStreamingMessages((prev) => [
-                ...prev,
-                {
-                    role: 'assistant',
-                    content: event.data.text,
-                    timestamp: new Date().toISOString(),
-                },
-            ]);
-        } else if (event.type === 'tool.result') {
-            // Add evidence card
-            setStreamingEvidence((prev) => [...prev, event.data.evidence]);
-        } else if (event.type === 'agent.summary') {
-            // Finalize with summary
-            setResult({
-                runId: currentRunId || 'unknown',
-                messages: streamingMessages,
-                evidence: streamingEvidence,
-                summary: event.data,
-            });
-            setLeftTab('summary'); // Switch to summary tab when complete
-        } else if (event.type === 'agent.needs_confirmation') {
-            // Handle deep tool confirmation request
-            setShowConfirmModal(true);
-            setConfirmationData({
-                tools: event.data.tools,
-                estimatedCost: event.data.estimatedCost,
-                reason: event.data.reason,
-            });
-        } else if (event.type === 'error') {
-            setError(event.data.message);
-        }
-    }
-
-    const handleDownloadReport = async () => {
-        if (!result) return;
-
-        try {
-            const runId = currentRunId || (result as any).runId || (result as any).id;
-            if (!runId) throw new Error('Missing runId for report download');
-            const markdown = await getReport(runId);
-            const blob = new Blob([markdown], { type: 'text/markdown' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `tracepilot-report-${result.runId}.md`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Failed to download report');
+            dispatch({ type: 'SET_ERROR', error: err instanceof Error ? err.message : 'Diagnostics failed' });
         }
     };
 
-    const handleConfirm = async () => {
-        if (!confirmationData) return;
-
-        setShowConfirmModal(false);
-        setLoading(true);
-
-        // Route based on confirmation context
-        if (confirmContext === 'playbook') {
-            await handlePlaybookConfirm();
-        } else {
-            await handleAgentConfirm();
-        }
-    };
-
-    const handlePlaybookConfirm = async () => {
-        if (!confirmationData || !currentRunId) return;
+    const handleAgentTurn = async (message: string, confirmedTools?: string[]) => {
+        dispatch({ type: 'START_AGENT', content: message });
 
         try {
-            const response = await fetch(`${API_BASE_URL}/api/deep/confirm`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    runId: currentRunId,
-                    sessionId: 'web_session',
-                    tools: confirmationData.tools,
-                    confirmed: true,
-                }),
-            });
-
-            if (!response.ok) {
-                // Parse error message from backend
-                let errorMessage = 'Confirmation failed';
-                try {
-                    const errorData = await response.json();
-                    if (errorData.error) {
-                        errorMessage = errorData.error;
-                        if (errorData.details) {
-                            errorMessage += `: ${errorData.details}`;
-                        }
-                    }
-                } catch {
-                    // If parsing fails, use generic message
-                }
-                throw new Error(errorMessage);
-            }
-
-            // Immediately refresh to show synchronous deep tool results
-            const updatedRun = await getRun(currentRunId);
-            setResult({
-                runId: updatedRun.id,
-                messages: updatedRun.messages ?? [],
-                evidence: updatedRun.evidence ?? [],
-                summary: updatedRun.summary ?? { whatChecked: [], whatFound: [], nextSteps: [] },
-            });
-
-            // Start polling for async deep test results
-            await pollRunUntilComplete(currentRunId);
-        } catch (err) {
-            // Preserve original error message from backend
-            setError(err instanceof Error ? err.message : 'Failed to confirm deep tests');
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleAgentConfirm = async () => {
-        if (!confirmationData || !lastUserMessage) return;
-
-        try {
-            setAgentLoading(true);
-
-            // Resend last user message with confirmed tools for agent
             const events = sendAgentMessageStreaming({
                 sessionId,
-                message: lastUserMessage,
+                message,
                 runId: currentRunId || undefined,
-                confirmedTools: confirmationData.tools,
+                confirmedTools,
             });
 
             let assistantResponse = '';
@@ -262,34 +226,171 @@ export function ChatPanel() {
             for await (const event of events) {
                 if (event.type === 'assistant.delta') {
                     assistantResponse += event.data.text;
+                    dispatch({ type: 'SET_DRAFT_ASSISTANT', text: assistantResponse });
+                } else if (event.type === 'tool.started') {
+                    // Update log or show tool activity
+                    dispatch({
+                        type: 'ADD_STREAMING_MSG', msg: {
+                            role: 'assistant',
+                            content: `📡 Running tool: ${event.data.tool} on ${event.data.target}`,
+                            timestamp: new Date().toISOString()
+                        }
+                    });
                 } else if (event.type === 'tool.result') {
-                    setStreamingEvidence((prev) => [...prev, event.data.evidence]);
-                    if (result) {
-                        setResult({
-                            ...result,
-                            evidence: [...result.evidence, event.data.evidence],
-                        });
-                    }
+                    dispatch({ type: 'ADD_STREAMING_EVIDENCE', evidence: event.data.evidence });
+                } else if (event.type === 'app.action') {
+                    handleAppAction(event.data);
+                } else if (event.type === 'agent.needs_confirmation') {
+                    dispatch({
+                        type: 'REQUEST_CONFIRMATION', data: {
+                            tools: event.data.tools,
+                            estimatedCost: event.data.estimatedCost,
+                            reason: event.data.reason,
+                            context: 'agent',
+                            lastUserMessage: message
+                        }
+                    });
+                    return; // Stop processing this turn
                 } else if (event.type === 'error') {
-                    setError(event.data.message);
+                    dispatch({ type: 'SET_ERROR', error: event.data.message });
                 }
             }
 
             if (assistantResponse) {
-                setConversationHistory((prev) => [...prev, { role: 'assistant', content: assistantResponse }]);
+                dispatch({
+                    type: 'ADD_TO_HISTORY', msg: {
+                        role: 'assistant',
+                        content: assistantResponse,
+                        timestamp: new Date().toISOString()
+                    }
+                });
             }
+            dispatch({ type: 'FINISH_AGENT' });
+            dispatch({ type: 'SET_LEFT_TAB', tab: 'summary' });
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Agent confirmation failed');
-        } finally {
-            setAgentLoading(false);
-            setLoading(false);
+            dispatch({ type: 'SET_ERROR', error: err instanceof Error ? err.message : 'Agent request failed' });
+        }
+    };
+
+    const handleAppAction = (action: { type: string; params?: any }) => {
+        if (action.type === 'download_report') {
+            handleDownloadReport();
+        } else if (action.type === 'new_diagnostic') {
+            dispatch({ type: 'RESET' });
+        } else if (action.type === 'run_deep_diagnostics') {
+            handleDeepDiagnostics();
+        }
+    };
+
+    function handleStreamEvent(event: ChatEvent) {
+        if (event.type === 'run.started') {
+            dispatch({ type: 'SET_RUN_ID', runId: event.data.runId });
+        } else if (event.type === 'assistant.delta') {
+            dispatch({
+                type: 'ADD_STREAMING_MSG', msg: {
+                    role: 'assistant',
+                    content: event.data.text,
+                    timestamp: new Date().toISOString()
+                }
+            });
+        } else if (event.type === 'tool.result') {
+            dispatch({ type: 'ADD_STREAMING_EVIDENCE', evidence: event.data.evidence });
+        } else if (event.type === 'agent.summary') {
+            dispatch({
+                type: 'FINISH_PLAYBOOK', result: {
+                    runId: currentRunId || 'unknown',
+                    messages: [], // Will be handled by history
+                    evidence: streamingEvidence,
+                    summary: event.data,
+                }
+            });
+        } else if (event.type === 'agent.needs_confirmation') {
+            dispatch({
+                type: 'REQUEST_CONFIRMATION', data: {
+                    tools: event.data.tools,
+                    estimatedCost: event.data.estimatedCost,
+                    reason: event.data.reason,
+                    context: 'playbook'
+                }
+            });
+        } else if (event.type === 'error') {
+            dispatch({ type: 'SET_ERROR', error: event.data.message });
+        }
+    }
+
+    const handleDownloadReport = async () => {
+        if (!result) return;
+
+        try {
+            const runId = currentRunId || result.runId;
+            if (!runId) throw new Error('Missing runId for report download');
+            const markdown = await getReport(runId);
+            const blob = new Blob([markdown], { type: 'text/markdown' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `tracepilot-report-${runId}.md`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        } catch (err) {
+            dispatch({ type: 'SET_ERROR', error: err instanceof Error ? err.message : 'Failed to download report' });
+        }
+    };
+
+    const handleConfirm = async () => {
+        if (!pendingConfirmation) return;
+
+        const { context, tools, lastUserMessage } = pendingConfirmation;
+        dispatch({ type: 'CANCEL_CONFIRMATION' }); // Close modal and set phase
+
+        if (context === 'playbook') {
+            await handlePlaybookConfirm(tools);
+        } else if (lastUserMessage) {
+            await handleAgentTurn(lastUserMessage, tools);
+        }
+    };
+
+    const handlePlaybookConfirm = async (confirmedTools: string[]) => {
+        if (!currentRunId) return;
+
+        try {
+            const response = await fetch(`${API_BASE_URL}/api/deep/confirm`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    runId: currentRunId,
+                    sessionId,
+                    tools: confirmedTools,
+                    confirmed: true,
+                }),
+            });
+
+            if (!response.ok) {
+                throw new Error('Confirmation failed');
+            }
+
+            // Immediately refresh to show synchronous deep tool results
+            const updatedRun = await getRun(currentRunId);
+            dispatch({
+                type: 'FINISH_PLAYBOOK', result: {
+                    runId: updatedRun.id,
+                    messages: updatedRun.messages ?? [],
+                    evidence: updatedRun.evidence ?? [],
+                    summary: updatedRun.summary ?? { whatChecked: [], whatFound: [], nextSteps: [] },
+                }
+            });
+
+            // Start polling for async deep test results
+            await pollRunUntilComplete(currentRunId);
+        } catch (err) {
+            dispatch({ type: 'SET_ERROR', error: err instanceof Error ? err.message : 'Failed to confirm deep tests' });
         }
     };
 
     const handleCancelConfirm = () => {
-        setShowConfirmModal(false);
-        setConfirmationData(null);
-        setLoading(false);
+        dispatch({ type: 'CANCEL_CONFIRMATION' });
     };
 
     const pollRunUntilComplete = async (runId: string) => {
@@ -301,8 +402,7 @@ export function ChatPanel() {
 
             if (attempts > maxPolls) {
                 clearInterval(interval);
-                setError('Deep test timed out after 5 minutes');
-                setLoading(false);
+                dispatch({ type: 'SET_ERROR', error: 'Deep test timed out after 5 minutes' });
                 return;
             }
 
@@ -321,21 +421,25 @@ export function ChatPanel() {
 
                 if (allDone) {
                     clearInterval(interval);
-                    setResult({
-                        runId: run.id,
-                        messages: run.messages.length > 0 ? run.messages : streamingMessages,
-                        evidence: run.evidence,
-                        summary: run.summary,
+                    dispatch({
+                        type: 'FINISH_PLAYBOOK', result: {
+                            runId: run.id,
+                            messages: [],
+                            evidence: run.evidence,
+                            summary: run.summary,
+                        }
                     });
-                    setLoading(false);
                 } else {
                     // Update streaming evidence with any new results
-                    setStreamingEvidence(run.evidence);
+                    run.evidence.forEach((e: any) => {
+                        if (!streamingEvidence.find((se: any) => se.id === e.id)) {
+                            dispatch({ type: 'ADD_STREAMING_EVIDENCE', evidence: e });
+                        }
+                    });
                 }
             } catch (err) {
                 clearInterval(interval);
-                setError('Failed to poll deep test status');
-                setLoading(false);
+                dispatch({ type: 'SET_ERROR', error: 'Failed to poll deep test status' });
             }
         }, 5000); // Poll every 5 seconds
     };
@@ -361,92 +465,28 @@ export function ChatPanel() {
             const deepTools = tools.filter((t: any) => t.category === 'deep');
 
             if (deepTools.length === 0) {
-                setError('No deep diagnostic tools available');
+                dispatch({ type: 'SET_ERROR', error: 'No deep diagnostic tools available' });
                 setDeepToolsLoading(false);
                 return;
             }
 
             // Show confirmation modal with deep tools (playbook context)
-            setConfirmContext('playbook');
-            setConfirmationData({
-                tools: deepTools.map((t: any) => t.name),
-                reason: 'Run additional deep diagnostics to gather more evidence about the network issue.',
+            dispatch({
+                type: 'REQUEST_CONFIRMATION', data: {
+                    tools: deepTools.map((t: any) => t.name),
+                    reason: 'Run additional deep diagnostics to gather more evidence about the network issue.',
+                    context: 'playbook'
+                }
             });
-            setShowConfirmModal(true);
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Failed to load deep tools');
+            dispatch({ type: 'SET_ERROR', error: err instanceof Error ? err.message : 'Failed to load deep tools' });
         } finally {
             setDeepToolsLoading(false);
         }
     };
 
-    /**
-     * Handle follow-up message submission (agent mode)
-     */
-    const handleFollowUpSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!followUpMessage.trim() || agentLoading) return;
 
-        const userMessage = followUpMessage.trim();
-        setFollowUpMessage('');
-        setAgentLoading(true);
-        setError(null);
-
-        // Track message for potential confirmation resend
-        setLastUserMessage(userMessage);
-
-        // Add user message to conversation history
-        setConversationHistory((prev) => [...prev, { role: 'user', content: userMessage }]);
-
-        try {
-            // Stream agent response
-            const events = sendAgentMessageStreaming({
-                sessionId,
-                message: userMessage,
-                runId: currentRunId || undefined,
-            });
-
-            let assistantResponse = '';
-            setDraftAssistant(''); // Clear any previous draft
-
-            for await (const event of events) {
-                if (event.type === 'assistant.delta') {
-                    assistantResponse += event.data.text;
-                    setDraftAssistant(assistantResponse); // Update draft incrementally
-                } else if (event.type === 'tool.result') {
-                    // Add new evidence
-                    setStreamingEvidence((prev) => [...prev, event.data.evidence]);
-                    if (result) {
-                        setResult({
-                            ...result,
-                            evidence: [...result.evidence, event.data.evidence],
-                        });
-                    }
-                } else if (event.type === 'agent.needs_confirmation') {
-                    // Handle deep tool confirmation (agent context)
-                    setConfirmContext('agent');
-                    setConfirmationData({
-                        tools: event.data.tools,
-                        estimatedCost: event.data.estimatedCost,
-                        reason: event.data.reason,
-                    });
-                    setShowConfirmModal(true);
-                } else if (event.type === 'error') {
-                    setError(event.data.message);
-                }
-            }
-
-            // Add assistant response to conversation history
-            if (assistantResponse) {
-                setConversationHistory((prev) => [...prev, { role: 'assistant', content: assistantResponse }]);
-                setDraftAssistant(''); // Clear draft after saving to history
-            }
-        } catch (err) {
-            setError(err instanceof Error ? err.message : 'Agent request failed');
-        } finally {
-            setAgentLoading(false);
-        }
-    };
+    // Unified handleFollowUpSubmit is now handled by onSendMessage and handleAgentTurn
 
     return (
         <div className="app">
@@ -456,10 +496,10 @@ export function ChatPanel() {
             </header>
 
             <div className="main-container">
-                {/* Left panel: Chat */}
+                {/* Left panel: Results & Conversation */}
                 <div className="chat-panel">
                     {/* Onboarding section */}
-                    {!result && (
+                    {phase === 'idle' && (
                         <div className="onboarding">
                             <div className="onboarding-hero">
                                 <h2>Diagnose domain, IP, or URL in one run</h2>
@@ -564,23 +604,25 @@ export function ChatPanel() {
                         </div>
                     )}
 
-                    <form onSubmit={handleSubmit} className="chat-form">
-                        <label htmlFor="symptom">Target (domain, IP, or URL)</label>
-                        <input
-                            id="symptom"
-                            ref={inputRef}
-                            type="text"
-                            value={symptom}
-                            onChange={(e) => setSymptom(e.target.value)}
-                            placeholder="Enter a domain, IP, or URL…"
-                            disabled={loading}
-                            className="symptom-input"
-                        />
-                        <p className="helper-text">Enter a domain, IP, or URL. You can add context like "slow in Asia" or "packet loss".</p>
-                        <button type="submit" disabled={loading} className="submit-btn">
-                            {loading ? 'Diagnosing...' : 'Run Diagnostics'}
-                        </button>
-                    </form>
+                    {error && (
+                        <div className="error-box">
+                            <strong>Error:</strong> {error}
+                        </div>
+                    )}
+
+                    {/* Show Log during playbook/agent run */}
+                    {(phase === 'running_playbook' || phase === 'running_agent') && (
+                        <div className="results">
+                            <div className="messages">
+                                <h2>Diagnostic Log (Running...)</h2>
+                                {streamingMessages.map((msg, idx) => (
+                                    <div key={idx} className="message">
+                                        <pre>{msg.content}</pre>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
 
                     {error && (
                         <div className="error-box">
@@ -610,19 +652,19 @@ export function ChatPanel() {
                                 {/* System tabs */}
                                 <button
                                     className={`unified-tab ${leftTab === 'summary' ? 'active' : ''}`}
-                                    onClick={() => setLeftTab('summary')}
+                                    onClick={() => dispatch({ type: 'SET_LEFT_TAB', tab: 'summary' })}
                                 >
                                     Summary
                                 </button>
                                 <button
                                     className={`unified-tab ${leftTab === 'log' ? 'active' : ''}`}
-                                    onClick={() => setLeftTab('log')}
+                                    onClick={() => dispatch({ type: 'SET_LEFT_TAB', tab: 'log' })}
                                 >
                                     Log
                                 </button>
                                 <button
                                     className={`unified-tab ${leftTab === 'actions' ? 'active' : ''}`}
-                                    onClick={() => setLeftTab('actions')}
+                                    onClick={() => dispatch({ type: 'SET_LEFT_TAB', tab: 'actions' })}
                                 >
                                     Actions
                                 </button>
@@ -633,8 +675,9 @@ export function ChatPanel() {
                                         key={card.id}
                                         className={`unified-tab unified-tab-${card.type} ${leftTab === `evidence-${idx}` ? 'active' : ''
                                             }`}
-                                        onClick={() => setLeftTab(`evidence-${idx}` as any)}
+                                        onClick={() => dispatch({ type: 'SET_LEFT_TAB', tab: `evidence-${idx}` })}
                                     >
+
                                         <span className="tab-type">{card.type.toUpperCase()}</span>
                                         <span className={`tab-badge confidence-${card.confidence}`}>
                                             {card.confidence}
@@ -706,13 +749,13 @@ export function ChatPanel() {
                                             <button onClick={handleDownloadReport} className="report-btn">
                                                 📄 Download Report
                                             </button>
-                                            <button onClick={() => setResult(null)} className="reset-btn">
+                                            <button onClick={() => dispatch({ type: 'RESET' })} className="reset-btn">
                                                 🔄 New Diagnostic
                                             </button>
                                             {currentRunId && (
                                                 <button
                                                     onClick={handleDeepDiagnostics}
-                                                    disabled={deepToolsLoading || loading}
+                                                    disabled={deepToolsLoading || phase === 'running_playbook' || phase === 'running_agent'}
                                                     className="deep-btn"
                                                 >
                                                     {deepToolsLoading ? '⏳ Loading...' : '🔍 Run Deep Diagnostics'}
@@ -721,6 +764,7 @@ export function ChatPanel() {
                                         </div>
                                     </div>
                                 )}
+
 
                                 {/* Evidence card content */}
                                 {result.evidence.map((card, idx) => {
@@ -767,40 +811,56 @@ export function ChatPanel() {
                 </div>
             </div>
 
-            {/* Multi-turn conversation UI (agent mode) */}
-            {result && (conversationHistory.length > 0 || draftAssistant) && (
+            {/* Unified Conversation Thread & Composer */}
+            <div className="conversation-container">
                 <div className="chat-transcript">
-                    <h3 style={{ marginBottom: '0.5rem', fontSize: '1.1rem' }}>Conversation</h3>
+                    {conversationHistory.length === 0 && phase === 'idle' && (
+                        <div className="empty-message">Enter a target above to start diagnostics.</div>
+                    )}
+
                     {conversationHistory.map((msg, idx) => (
                         <div key={idx} className={`message-bubble ${msg.role}`}>
-                            {msg.content}
+                            <div className="message-header">
+                                {msg.role === 'assistant' ? 'TracePilot' : 'You'} • {new Date(msg.timestamp).toLocaleTimeString()}
+                            </div>
+                            <div className="message-content">{msg.content}</div>
                         </div>
                     ))}
+
                     {/* Show draft assistant message while streaming */}
                     {draftAssistant && (
-                        <div className="message-bubble assistant" style={{ opacity: 0.8 }}>
-                            {draftAssistant}
+                        <div className="message-bubble assistant draft">
+                            <div className="message-header">TracePilot • Streaming...</div>
+                            <div className="message-content">{draftAssistant}</div>
                         </div>
                     )}
+                    <div ref={conversationEndRef} />
                 </div>
-            )}
 
-            {/* Follow-up input (shown after initial results) */}
-            {result && (
-                <form onSubmit={handleFollowUpSubmit} className="follow-up-container">
+                {/* Single Unified Composer */}
+                <form
+                    onSubmit={(e) => { e.preventDefault(); onSendMessage(); }}
+                    className={`composer-container ${phase === 'running_playbook' || phase === 'running_agent' ? 'disabled' : ''}`}
+                >
                     <input
+                        ref={inputRef}
                         type="text"
-                        value={followUpMessage}
-                        onChange={(e) => setFollowUpMessage(e.target.value)}
-                        placeholder="Ask a follow-up or request deeper checks..."
-                        className="follow-up-input"
-                        disabled={agentLoading}
+                        value={composerText}
+                        onChange={(e) => dispatch({ type: 'SET_COMPOSER_TEXT', text: e.target.value })}
+                        placeholder={phase === 'idle' ? "Enter a domain, IP, or URL..." : "Ask a follow-up or request deeper checks..."}
+                        className="composer-input"
+                        disabled={phase === 'running_playbook' || phase === 'running_agent'}
                     />
-                    <button type="submit" className="follow-up-btn" disabled={agentLoading || !followUpMessage.trim()}>
-                        {agentLoading ? 'Thinking...' : 'Send'}
+                    <button
+                        type="submit"
+                        className="composer-submit"
+                        disabled={phase === 'running_playbook' || phase === 'running_agent' || !composerText.trim()}
+                    >
+                        {phase.startsWith('running') ? 'Processing...' : 'Send'}
                     </button>
                 </form>
-            )}
+            </div>
+
 
             <footer className="footer">
                 <p>
@@ -810,15 +870,16 @@ export function ChatPanel() {
             </footer>
 
             {/* Confirmation modal for deep tests */}
-            {showConfirmModal && confirmationData && (
+            {pendingConfirmation && (
                 <ConfirmModal
-                    tools={confirmationData.tools}
-                    estimatedCost={confirmationData.estimatedCost}
-                    reason={confirmationData.reason}
+                    tools={pendingConfirmation.tools}
+                    estimatedCost={pendingConfirmation.estimatedCost}
+                    reason={pendingConfirmation.reason}
                     onConfirm={handleConfirm}
                     onCancel={handleCancelConfirm}
                 />
             )}
+
         </div>
     );
 }

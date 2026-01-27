@@ -2,7 +2,7 @@ import type { Env } from '../env.js';
 import { Logger } from '../middleware/logging.js';
 import { ToolRegistry } from '../tools/registry.js';
 import type { IStorage } from '../storage/kv-storage.js';
-import { callLLM } from '../llm/client.js';
+import { callLLM, callLLMSynthesis } from '../llm/client.js';
 import { validateTarget } from '../security/ssrf.js';
 import { SSEEncoder } from '../utils/sse.js';
 import type { AgentPlan, EvidenceCard } from '@tracepilot/shared';
@@ -113,6 +113,24 @@ export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnRe
         };
     }
 
+    if (plan.action === 'app_actions') {
+        // In JSON mode, we just return the actions
+        session.conversationHistory.push({
+            role: 'assistant',
+            content: "Triggering app actions.",
+            timestamp: new Date().toISOString(),
+        });
+        await storage.saveSession(sessionId, session);
+
+        return {
+            sessionId,
+            response: "Triggering app actions.",
+            // Note: AgentTurnResult doesn't currently have an actions field, 
+            // but we can add it or handle it via a separate flow.
+            // For now, minimal support.
+        };
+    }
+
     if (plan.action === 'tool_requests') {
         // Execute requested tools
         const newEvidence: EvidenceCard[] = [];
@@ -196,13 +214,17 @@ export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnRe
             };
         }
 
-        // Summarize findings
+        // Summarize findings (Synthesis pass)
         let responseContent = '';
         if (newEvidence.length > 0) {
-            responseContent = `I've gathered ${newEvidence.length} new piece(s) of evidence. `;
-            responseContent += newEvidence.map((e) => e.title).join(', ');
+            responseContent = await callLLMSynthesis({
+                messages: session.conversationHistory.map(m => ({ role: m.role as any, content: m.content })),
+                evidence: session.evidence,
+                env,
+                logger
+            });
         } else {
-            responseContent = 'Analysis in progress.';
+            responseContent = 'Analysis completed, but no conclusive evidence was found.';
         }
 
         session.conversationHistory.push({
@@ -332,6 +354,39 @@ export async function runAgentTurnStreaming(
             return;
         }
 
+        // Handle app actions
+        if (plan.action === 'app_actions') {
+            for (const action of plan.actions) {
+                await writer.write(
+                    SSEEncoder.encode({
+                        type: 'app.action',
+                        data: {
+                            type: action.type,
+                            params: action.params,
+                        },
+                    })
+                );
+
+                // For new_diagnostic, we might want to end the stream early
+                if (action.type === 'new_diagnostic') {
+                    // Clear history for this session if needed (optional, UI usually handles it)
+                    session.conversationHistory = [];
+                    session.evidence = [];
+                    await storage.saveSession(sessionId, session);
+                    await writer.close();
+                    return;
+                }
+            }
+
+            // Optionally provide an acknowledgment
+            const ack = "Action(s) triggered.";
+            await writer.write(SSEEncoder.encode({ type: 'assistant.delta', data: { text: ack } }));
+            session.conversationHistory.push({ role: 'assistant', content: ack, timestamp: new Date().toISOString() });
+            await storage.saveSession(sessionId, session);
+            await writer.close();
+            return;
+        }
+
         // Handle tool requests
         if (plan.action === 'tool_requests') {
             const deepToolsRequested: string[] = [];
@@ -421,20 +476,33 @@ export async function runAgentTurnStreaming(
                 return;
             }
 
-            // Send summary
-            const summary = `Gathered ${session.evidence.length} pieces of evidence.`;
-            session.conversationHistory.push({
-                role: 'assistant',
-                content: summary,
-                timestamp: new Date().toISOString(),
-            });
+            // STEP 2: Synthesis pass
+            // Only synthesize if we actually gathered new evidence
+            if (session.evidence.length > 0) {
+                const synthesizedResponse = await callLLMSynthesis({
+                    messages: session.conversationHistory.map(m => ({ role: m.role as any, content: m.content })),
+                    evidence: session.evidence,
+                    env,
+                    logger
+                });
 
-            await writer.write(
-                SSEEncoder.encode({
-                    type: 'assistant.delta',
-                    data: { text: summary },
-                })
-            );
+                await writer.write(
+                    SSEEncoder.encode({
+                        type: 'assistant.delta',
+                        data: { text: synthesizedResponse },
+                    })
+                );
+
+                session.conversationHistory.push({
+                    role: 'assistant',
+                    content: synthesizedResponse,
+                    timestamp: new Date().toISOString(),
+                });
+            } else {
+                const fallback = "I've completed my analysis but couldn't find any conclusive evidence.";
+                await writer.write(SSEEncoder.encode({ type: 'assistant.delta', data: { text: fallback } }));
+                session.conversationHistory.push({ role: 'assistant', content: fallback, timestamp: new Date().toISOString() });
+            }
 
             session.updatedAt = new Date().toISOString();
             await storage.saveSession(sessionId, session);

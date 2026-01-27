@@ -67,10 +67,18 @@ export const ChatEventSchema = z.discriminatedUnion('type', [
         }),
     }),
     z.object({
+        type: z.literal('app.action'),
+        data: z.object({
+            type: z.enum(['download_report', 'new_diagnostic', 'run_deep_diagnostics']),
+            params: z.record(z.any()).optional(),
+        }),
+    }),
+    z.object({
         type: z.literal('error'),
         data: z.object({ message: z.string(), code: z.string().optional() }),
     }),
 ]);
+
 
 // Agent plan schema (LLM output for agent mode)
 export const AgentPlanSchema = z.discriminatedUnion('action', [
@@ -91,6 +99,15 @@ export const AgentPlanSchema = z.discriminatedUnion('action', [
     z.object({
         action: z.literal('needs_clarification'),
         question: z.string(),
+    }),
+    z.object({
+        action: z.literal('app_actions'),
+        actions: z.array(
+            z.object({
+                type: z.enum(['download_report', 'new_diagnostic', 'run_deep_diagnostics']),
+                params: z.record(z.any()).optional(),
+            })
+        ),
     }),
 ]);
 
