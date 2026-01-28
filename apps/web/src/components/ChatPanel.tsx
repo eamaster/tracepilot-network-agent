@@ -217,7 +217,7 @@ function reducer(state: State, action: Action): State {
 
 export function ChatPanel() {
     const [state, dispatch] = useReducer(reducer, initialState);
-    const { phase, result, error, currentRunId, currentTarget, replyTo, conversationHistory, streamingEvidence, streamingMessages, draftAssistant, pendingConfirmation, leftTab, composerText, sessionId } = state;
+    const { phase, result, error, currentRunId, currentTarget, /* replyTo, */ conversationHistory, streamingEvidence, streamingMessages, draftAssistant, pendingConfirmation, leftTab, composerText, sessionId } = state;
 
     const [tools, setTools] = useState<ToolMeta[]>([]);
     const [toolsLoading, setToolsLoading] = useState(true);
