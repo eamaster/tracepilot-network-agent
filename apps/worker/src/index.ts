@@ -26,8 +26,9 @@ import { ctSearchTool } from './tools/ct-search.js';
 import { peeringdbTool } from './tools/peeringdb.js';
 
 // Import playbook agent
-import { runPlaybook, runPlaybookStreaming, parseTarget } from './agent/playbook.js';
+import { runPlaybook, runPlaybookStreaming } from './agent/playbook.js';
 import { generateMarkdownReport } from './agent/report.js';
+import { parseTarget } from '@tracepilot/shared';
 
 // Import new agent mode
 import { runAgentTurn, runAgentTurnStreaming } from './agent/agent.js';
@@ -695,6 +696,15 @@ async function handleDeepConfirm(
                 runId: confirmRequest.runId,
                 repairedTarget: derivedTarget,
             });
+        }
+
+        // At this point, run.target must exist (either from original run or repaired)
+        if (!run.target) {
+            logger.error('Run target missing after repair attempt', { runId: confirmRequest.runId });
+            return new Response(
+                JSON.stringify({ error: 'Internal error: run target missing after validation' }),
+                { status: 500, headers: { 'Content-Type': 'application/json' } }
+            );
         }
 
         if (!confirmRequest.confirmed) {
