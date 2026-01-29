@@ -1566,6 +1566,19 @@ body {
   border-color: var(--primary);
 }
 
+/* Reply Indicator - shown in messages that are replies */
+.reply-indicator {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--bg);
+  border-left: 3px solid var(--primary);
+  border-radius: 4px;
+  font-size: 0.85rem;
+  font-style: italic;
+  color: var(--text-dim);
+}
+
+
 .reply-chip {
   display: flex;
   align-items: center;

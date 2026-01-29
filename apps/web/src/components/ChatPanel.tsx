@@ -13,6 +13,7 @@ type ChatMessage = {
     role: 'user' | 'assistant';
     content: string;
     timestamp: string;
+    replyTo?: { id: string; timestamp: string; excerpt: string }; // Reply metadata (UI-only)
 };
 
 type ChatConfirmation = {
@@ -45,13 +46,7 @@ interface State {
     result: ChatResponse | null;
     error: string | null;
     notice: string | null; // For non-error notices
-    pendingConfirmation: {
-        tools: string[];
-        reason: string;
-        estimatedCost?: string;
-        context: 'playbook' | 'agent';
-        lastUserMessage?: string;
-    } | null;
+    // pendingConfirmation REMOVED - now single source of truth in conversationHistory
     pendingConfirmationId: string | null; // Track confirmation in history
     activeDeep: {
         runId: string;
@@ -60,21 +55,21 @@ interface State {
         approved: boolean;
     } | null;
     pendingAutoConfirm: string[] | null; // Flag for useEffect to handle auto-confirm
-    replyTo: { id: string; timestamp: string } | null;
+    replyTo: { id: string; timestamp: string; excerpt: string } | null; // Include excerpt for persistence
     leftTab: string;
     composerText: string;
 }
 
 type Action =
-    | { type: 'START_PLAYBOOK'; symptom: string }
+    | { type: 'START_PLAYBOOK'; symptom: string; replyTo?: { id: string; timestamp: string; excerpt: string } | null }
     | { type: 'SET_RUN_ID'; runId: string }
     | { type: 'ADD_STREAMING_MSG'; msg: { role: string; content: string; timestamp: string } }
     | { type: 'ADD_STREAMING_EVIDENCE'; evidence: any }
     | { type: 'FINISH_PLAYBOOK'; result: ChatResponse }
-    | { type: 'START_AGENT'; content: string }
+    | { type: 'START_AGENT'; content: string; replyTo?: { id: string; timestamp: string; excerpt: string } | null }
     | { type: 'SET_DRAFT_ASSISTANT'; text: string }
     | { type: 'ADD_TO_HISTORY'; msg: { role: 'user' | 'assistant'; content: string; timestamp: string } }
-    | { type: 'REQUEST_CONFIRMATION'; data: NonNullable<State['pendingConfirmation']> }
+    | { type: 'REQUEST_CONFIRMATION'; data: { tools: string[]; reason: string; estimatedCost?: string; context: 'playbook' | 'agent'; lastUserMessage?: string } }
     | { type: 'UPDATE_CONFIRMATION_STATUS'; confirmationId: string; status: 'confirmed' | 'canceled'; progress?: ChatConfirmation['progress'] }
     | { type: 'CANCEL_CONFIRMATION' }
     | { type: 'START_DEEP_DIAGNOSTICS'; activeDeep: NonNullable<State['activeDeep']> }
@@ -85,7 +80,7 @@ type Action =
     | { type: 'SET_COMPOSER_TEXT'; text: string }
     | { type: 'SET_LEFT_TAB'; tab: string }
     | { type: 'FINISH_AGENT' }
-    | { type: 'SET_REPLY_TO'; replyTo: { id: string; timestamp: string } | null }
+    | { type: 'SET_REPLY_TO'; replyTo: { id: string; timestamp: string; excerpt: string } | null }
     | { type: 'HYDRATE_BASIC'; data: { sessionId: string; currentRunId: string | null; currentTarget: string | null; phase: Phase; conversationHistory: ChatItem[] } }
     | { type: 'HYDRATE_FROM_RUN'; run: { runId: string; target: string; evidence: any[]; summary: any } }
     | { type: 'RESET_WITH_SESSION'; sessionId: string }
@@ -111,7 +106,7 @@ const initialState: State = {
     result: null,
     error: null,
     notice: null,
-    pendingConfirmation: null,
+
     pendingConfirmationId: null,
     activeDeep: null,
     pendingAutoConfirm: null,
@@ -133,7 +128,7 @@ function createInitialState(): State {
         result: null,
         error: null,
         notice: null,
-        pendingConfirmation: null,
+
         pendingConfirmationId: null,
         activeDeep: null,
         pendingAutoConfirm: null,
@@ -150,7 +145,13 @@ function reducer(state: State, action: Action): State {
                 ...state,
                 phase: 'running_playbook',
                 currentRunId: null,
-                conversationHistory: [{ kind: 'text', role: 'user', content: action.symptom, timestamp: new Date().toISOString() }],
+                conversationHistory: [{
+                    kind: 'text',
+                    role: 'user',
+                    content: action.symptom,
+                    timestamp: new Date().toISOString(),
+                    ...(action.replyTo && { replyTo: action.replyTo })  // Attach reply metadata if present
+                }],
                 streamingEvidence: [],
                 streamingMessages: [],
                 result: null,
@@ -302,7 +303,6 @@ function reducer(state: State, action: Action): State {
             return {
                 ...state,
                 phase: state.result ? 'ready' : 'idle',
-                pendingConfirmation: null,
                 pendingConfirmationId: null
             };
         case 'START_DEEP_DIAGNOSTICS':
@@ -375,7 +375,7 @@ function reducer(state: State, action: Action): State {
 
 export function ChatPanel() {
     const [state, dispatch] = useReducer(reducer, initialState);
-    const { phase, result, error, notice, currentRunId, currentTarget, replyTo, conversationHistory, streamingMessages, draftAssistant, pendingConfirmation, pendingConfirmationId, activeDeep, pendingAutoConfirm, leftTab, composerText, sessionId } = state;
+    const { phase, result, error, notice, currentRunId, currentTarget, replyTo, conversationHistory, streamingMessages, draftAssistant, activeDeep, pendingAutoConfirm, leftTab, composerText, sessionId } = state;
 
     const [tools, setTools] = useState<ToolMeta[]>([]);
     const [toolsLoading, setToolsLoading] = useState(true);
@@ -513,8 +513,10 @@ export function ChatPanel() {
 
     // Auto-confirm helper (called via useEffect)
     const handleAutoConfirm = async (runId: string, newTools: string[]) => {
-        // Update ref with merged tools
-        activeDeepToolsRef.current = activeDeep?.tools || [];
+        // Update ref with merged tools (from activeDeep state)
+        if (activeDeep) {
+            activeDeepToolsRef.current = activeDeep.tools;
+        }
 
         await fetch(`${API_BASE_URL}/api/deep/confirm`, {
             method: 'POST',
@@ -644,7 +646,8 @@ export function ChatPanel() {
             return;
         }
 
-        // Clear reply state
+        // Capture replyTo before clearing
+        const capturedReplyTo = replyTo;
         dispatch({ type: 'SET_REPLY_TO', replyTo: null });
 
         // Check if message contains a new target
@@ -666,21 +669,21 @@ export function ChatPanel() {
                 sessionId: newSessionId
             });
 
-            // Pass new sessionId to handlePlaybookStart
-            await handlePlaybookStart(messageText, newSessionId, detectedTarget);
+            // Pass new sessionId and replyTo to handlePlaybookStart
+            await handlePlaybookStart(messageText, newSessionId, detectedTarget, capturedReplyTo);
             return;
         }
 
         if (phase === 'idle') {
-            await handlePlaybookStart(messageText);
+            await handlePlaybookStart(messageText, undefined, undefined, capturedReplyTo);
         } else {
             await handleAgentTurn(messageText);
         }
     };
 
-    const handlePlaybookStart = async (symptom: string, overrideSessionId?: string, detectedTarget?: string | null) => {
+    const handlePlaybookStart = async (symptom: string, overrideSessionId?: string, detectedTarget?: string | null, replyTo?: typeof state.replyTo) => {
         const useSessionId = overrideSessionId || sessionId;
-        dispatch({ type: 'START_PLAYBOOK', symptom });
+        dispatch({ type: 'START_PLAYBOOK', symptom, replyTo });
 
         try {
             let activeRunId: string | null = null; // Local variable to avoid closure staleness
@@ -833,31 +836,35 @@ export function ChatPanel() {
         }
     };
 
-    const handleConfirm = async () => {
-        if (!pendingConfirmation) return;
+    // Card-based confirmation handlers (single source of truth)
+    const handleConfirmFromCard = async (confirmationId: string, tools: string[]) => {
+        if (!currentRunId) return;
 
-        const { context, tools, lastUserMessage } = pendingConfirmation;
-        dispatch({ type: 'CANCEL_CONFIRMATION' }); // Close modal and set phase
-
-        if (context === 'playbook') {
-            await handlePlaybookConfirm(tools);
-        } else if (lastUserMessage) {
-            await handleAgentTurn(lastUserMessage, tools);
-        }
-    };
-
-
-    const handlePlaybookConfirm = async (confirmedTools: string[]) => {
-        if (!currentRunId || !pendingConfirmationId) return;
+        stopDeepPolling();
 
         try {
+            // 1. Update confirmation status immediately
+            dispatch({ type: 'UPDATE_CONFIRMATION_STATUS', confirmationId, status: 'confirmed' });
+
+            // 2. Transition to running_deep phase
+            dispatch({
+                type: 'START_DEEP_DIAGNOSTICS',
+                activeDeep: {
+                    runId: currentRunId,
+                    tools,
+                    confirmationId,
+                    approved: true
+                }
+            });
+
+            // 3. API call
             const response = await fetch(`${API_BASE_URL}/api/deep/confirm`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     runId: currentRunId,
                     sessionId,
-                    tools: confirmedTools,
+                    tools,
                     confirmed: true,
                 }),
             });
@@ -866,43 +873,22 @@ export function ChatPanel() {
                 throw new Error('Confirmation failed');
             }
 
-            // Transition to running_deep phase and start polling
-            dispatch({
-                type: 'START_DEEP_DIAGNOSTICS',
-                activeDeep: {
-                    runId: currentRunId,
-                    tools: confirmedTools,
-                    confirmationId: pendingConfirmationId,
-                    approved: true
-                }
-            });
-
-            // Update confirmation status to confirmed  
-            dispatch({
-                type: 'UPDATE_CONFIRMATION_STATUS',
-                confirmationId: pendingConfirmationId,
-                status: 'confirmed'
-            });
-
-            // Start polling for async completion
-            startDeepDiagnosticsPolling(currentRunId, confirmedTools, pendingConfirmationId);
+            // 4. Start polling
+            startDeepDiagnosticsPolling(currentRunId, tools, confirmationId);
         } catch (err) {
             dispatch({ type: 'SET_ERROR', error: err instanceof Error ? err.message : 'Failed to confirm deep tests' });
         }
     };
 
-
-    const handleCancelConfirm = () => {
-        dispatch({
-            type: 'ADD_TO_HISTORY',
-            msg: {
-                role: 'assistant',
-                content: 'Okay — I won\'t run deep tests.',
-                timestamp: new Date().toISOString()
-            }
-        });
+    const handleCancelFromCard = (confirmationId: string) => {
+        stopDeepPolling();
+        dispatch({ type: 'UPDATE_CONFIRMATION_STATUS', confirmationId, status: 'canceled' });
         dispatch({ type: 'CANCEL_CONFIRMATION' });
     };
+
+
+
+
 
     // Handle Run Deep Diagnostics button click
     const handleDeepDiagnostics = async () => {
@@ -1286,14 +1272,22 @@ export function ChatPanel() {
                                     <div className="message-header">
                                         {item.role === 'assistant' ? 'TracePilot' : 'You'} • {new Date(item.timestamp).toLocaleTimeString()}
                                     </div>
-                                    <div className="message-content">{item.content}</ div>
+                                    {item.replyTo && (
+                                        <div className="reply-indicator">
+                                            ↩ Replying to: "{item.replyTo.excerpt}"
+                                        </div>
+                                    )}
+                                    <div className="message-content">{item.content}</div>
                                     {item.role === 'assistant' && (
                                         <button
                                             className="reply-action"
-                                            onClick={() => dispatch({
-                                                type: 'SET_REPLY_TO',
-                                                replyTo: { id: `msg-${idx}`, timestamp: item.timestamp }
-                                            })}
+                                            onClick={() => {
+                                                const excerpt = item.content.slice(0, 120).trim() + (item.content.length > 120 ? '...' : '');
+                                                dispatch({
+                                                    type: 'SET_REPLY_TO',
+                                                    replyTo: { id: `msg-${idx}`, timestamp: item.timestamp, excerpt }
+                                                });
+                                            }}
                                         >
                                             ↩ Reply
                                         </button>
@@ -1323,6 +1317,22 @@ export function ChatPanel() {
                                                 ))}
                                             </div>
                                         )}
+                                        {item.status === 'pending' && (
+                                            <div className="confirmation-buttons">
+                                                <button
+                                                    className="confirm-btn"
+                                                    onClick={() => handleConfirmFromCard(item.id, item.tools)}
+                                                >
+                                                    ✅ Confirm & Run
+                                                </button>
+                                                <button
+                                                    className="cancel-btn"
+                                                    onClick={() => handleCancelFromCard(item.id)}
+                                                >
+                                                    ❌ Cancel
+                                                </button>
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             );
@@ -1339,43 +1349,7 @@ export function ChatPanel() {
                         </div>
                     )}
 
-                    {/* Inline Confirmation Card (replaces modal) */}
-                    {pendingConfirmation && (
-                        <div className="message-bubble assistant confirmation-card">
-                            <div className="message-header">TracePilot • Confirmation Required</div>
-                            <div className="message-content">
-                                <h4>🔍 Deep Test Confirmation Required</h4>
-                                <p><strong>Reason:</strong> {pendingConfirmation.reason}</p>
-                                <div className="confirmation-tools">
-                                    <strong>Tools to run:</strong>
-                                    <ul>
-                                        {pendingConfirmation.tools.map((tool, idx) => (
-                                            <li key={idx}>{tool}</li>
-                                        ))}
-                                    </ul>
-                                </div>
-                                {pendingConfirmation.estimatedCost && (
-                                    <p className="confirmation-cost">
-                                        <strong>Estimated cost:</strong> {pendingConfirmation.estimatedCost}
-                                    </p>
-                                )}
-                                <div className="confirmation-buttons">
-                                    <button
-                                        className="confirm-btn"
-                                        onClick={handleConfirm}
-                                    >
-                                        ✅ Confirm & Run
-                                    </button>
-                                    <button
-                                        className="cancel-btn"
-                                        onClick={handleCancelConfirm}
-                                    >
-                                        ❌ Cancel
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    )}
+
 
                     <div ref={conversationEndRef} />
                 </div>
