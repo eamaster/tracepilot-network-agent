@@ -1717,6 +1717,32 @@ body {
   color: var(--error);
 }
 
+.status-skipped {
+  background: rgba(160, 160, 176, 0.1);
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+.status-badge.status-pending {
+  background: var(--bg-lighter);
+  color: var(--text-dim);
+}
+
+.status-badge.status-running {
+  background: rgba(0, 102, 255, 0.2);
+  color: var(--primary);
+}
+
+.status-badge.status-done {
+  background: rgba(0, 200, 81, 0.2);
+  color: var(--success);
+}
+
+.status-badge.status-failed {
+  background: rgba(255, 68, 68, 0.2);
+  color: var(--error);
+}
+
 .confirmation-body {
   color: var(--text);
 }
@@ -1766,4 +1792,27 @@ body {
   border-radius: 4px;
   font-size: 0.75rem;
   font-weight: 600;
+}
+
+.progress-item-container {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.tool-note {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  padding-left: 0.75rem;
+  opacity: 0.8;
+}
+
+.reply-indicator.clickable {
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+
+.reply-indicator.clickable:hover {
+  opacity: 0.8;
+  text-decoration: underline;
 }

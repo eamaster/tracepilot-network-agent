@@ -28,8 +28,9 @@ type ChatConfirmation = {
     estimatedCost?: string;
     status: 'pending' | 'confirmed' | 'canceled';
     progress?: {
-        [toolName: string]: 'queued' | 'pending' | 'in_progress' | 'completed' | 'failed' | 'timed_out';
+        [toolName: string]: 'queued' | 'pending' | 'in_progress' | 'completed' | 'failed' | 'timed_out' | 'skipped';
     };
+    toolNotes?: Record<string, string>; // tool -> reason/note
 };
 
 type ChatItem = ChatMessage | ChatConfirmation;
@@ -70,7 +71,7 @@ type Action =
     | { type: 'SET_DRAFT_ASSISTANT'; text: string }
     | { type: 'ADD_TO_HISTORY'; msg: { role: 'user' | 'assistant'; content: string; timestamp: string } }
     | { type: 'REQUEST_CONFIRMATION'; data: { tools: string[]; reason: string; estimatedCost?: string; context: 'playbook' | 'agent'; lastUserMessage?: string } }
-    | { type: 'UPDATE_CONFIRMATION_STATUS'; confirmationId: string; status: 'confirmed' | 'canceled'; progress?: ChatConfirmation['progress'] }
+    | { type: 'UPDATE_CONFIRMATION_STATUS'; confirmationId: string; status: 'confirmed' | 'canceled'; progress?: ChatConfirmation['progress']; toolNotes?: Record<string, string> }
     | { type: 'CANCEL_CONFIRMATION' }
     | { type: 'START_DEEP_DIAGNOSTICS'; activeDeep: NonNullable<State['activeDeep']> }
     | { type: 'FINISH_DEEP_DIAGNOSTICS' }
@@ -206,7 +207,13 @@ function reducer(state: State, action: Action): State {
                 replyTo: null,
                 conversationHistory: [
                     ...state.conversationHistory,
-                    { kind: 'text', role: 'user', content: action.content, timestamp: new Date().toISOString() }
+                    {
+                        kind: 'text',
+                        role: 'user',
+                        content: action.content,
+                        timestamp: new Date().toISOString(),
+                        ...(action.replyTo && { replyTo: action.replyTo })  // Attach reply metadata if present
+                    }
                 ]
             };
         case 'SET_DRAFT_ASSISTANT':
@@ -295,7 +302,7 @@ function reducer(state: State, action: Action): State {
                 ...state,
                 conversationHistory: state.conversationHistory.map(item =>
                     item.kind === 'confirmation' && item.id === action.confirmationId
-                        ? { ...item, status: action.status, progress: action.progress || item.progress }
+                        ? { ...item, status: action.status, progress: action.progress || item.progress, toolNotes: action.toolNotes || item.toolNotes }
                         : item
                 )
             };
@@ -363,11 +370,10 @@ function reducer(state: State, action: Action): State {
                 sessionId: action.sessionId,
             };
         case 'RESET':
-            const newId = `session_${Date.now()}`;
-            localStorage.setItem('tracepilot_session_id', newId);
-            localStorage.removeItem('tracepilot_ui_state_v1');
-            localStorage.removeItem('tracepilot_ui_state_v2');
-            return { ...createInitialState(), sessionId: newId };
+            // Purely return initial state with a flag or wait for caller to provide new ID
+            // Actually, RESET usually means "full reset", so we can just return createInitialState()
+            // and the caller will handle the new session ID generation and localStorage.
+            return createInitialState();
         default:
             return state;
     }
@@ -513,109 +519,278 @@ export function ChatPanel() {
 
     // Auto-confirm helper (called via useEffect)
     const handleAutoConfirm = async (runId: string, newTools: string[]) => {
-        // Update ref with merged tools (from activeDeep state)
-        if (activeDeep) {
-            activeDeepToolsRef.current = activeDeep.tools;
-        }
+        // Merge tools (from activeDeep state)
+        if (!activeDeep) return;
 
-        await fetch(`${API_BASE_URL}/api/deep/confirm`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                runId,
-                confirmed: true,
-                tools: newTools,
-            }),
-        });
+        const mergedTools = [...new Set([...activeDeep.tools, ...newTools])];
+        activeDeepToolsRef.current = mergedTools;
 
-        // Restart polling with merged tools
-        if (activeDeep) {
-            stopDeepPolling();
-            startDeepDiagnosticsPolling(runId, activeDeep.tools, activeDeep.confirmationId);
-        }
-    };
-
-    // Generate deterministic summary from run evidence
-    const generateDeepSummary = async (runId: string) => {
         try {
-            const run = await getRun(runId);
+            const response = await fetch(`${API_BASE_URL}/api/deep/confirm`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    runId,
+                    sessionId,
+                    confirmed: true,
+                    tools: newTools,
+                }),
+            });
 
-            const newEvidence = run.evidence || [];
-            const evidenceTitles = newEvidence.map((e: any) => `• ${e.title}`).join('\\n');
-            const summaryContent = `Deep diagnostics complete. I've updated the evidence with comprehensive scans:\\n\\n${evidenceTitles}\\n\\nKey findings:\\n${run.summary?.whatFound.map((f: any) => `• ${f}`).join('\\n') || 'Analysis complete.'}`;
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({}));
+                console.error('Auto-confirm failed:', errorData.error || response.statusText);
+                return; // Keep polling stopped or at least don't restart with bad state
+            }
 
-            dispatch({
-                type: 'ADD_TO_HISTORY',
-                msg: {
-                    role: 'assistant',
-                    content: summaryContent,
-                    timestamp: new Date().toISOString()
+            const result = await response.json();
+
+            // Build initial progress from actual backend shape for merged tools
+            const initialProgress: NonNullable<ChatConfirmation['progress']> = {};
+            const toolNotes: Record<string, string> = {};
+
+            result.immediateToolsExecuted?.forEach((tool: string) => {
+                initialProgress[tool] = 'completed';
+            });
+
+            result.asyncJobs?.forEach((tool: string) => {
+                if (!initialProgress[tool]) {
+                    initialProgress[tool] = 'pending';
                 }
             });
-        } finally {
+
+            result.skippedTools?.forEach(({ tool, reason }: { tool: string; reason: string }) => {
+                initialProgress[tool] = 'skipped';
+                toolNotes[tool] = `Skipped: ${reason}`;
+            });
+
+            mergedTools.forEach(tool => {
+                if (!initialProgress[tool]) {
+                    initialProgress[tool] = 'queued';
+                }
+            });
+
+            // Update confirmation status in history
+            dispatch({
+                type: 'UPDATE_CONFIRMATION_STATUS',
+                confirmationId: activeDeep.confirmationId,
+                status: 'confirmed',
+                progress: initialProgress,
+                toolNotes
+            });
+
+            // Restart polling with merged tools and initial seed
             stopDeepPolling();
-            dispatch({ type: 'FINISH_DEEP_DIAGNOSTICS' });
+            startDeepDiagnosticsPolling(runId, mergedTools, activeDeep.confirmationId, initialProgress);
+        } catch (err) {
+            console.error('Auto-confirm exception:', err);
         }
     };
 
-    // Start polling for deep diagnostics completion
-    const startDeepDiagnosticsPolling = async (
-        runId: string,
-        initialTools: string[],
-        confirmationId: string
-    ) => {
-        stopDeepPolling();
+    // Generate truthful plain-text summary from run evidence and tool statuses
+    const generateDeepSummary = (run: any, confirmationItem: ChatConfirmation): string => {
+        const progress = confirmationItem.progress || {};
 
-        const pollInterval = 3000;
-        const maxDuration = 300000;
+        const completed = Object.keys(progress).filter(t => progress[t] === 'completed');
+        const failed = Object.keys(progress).filter(t => progress[t] === 'failed');
+        const skipped = Object.keys(progress).filter(t => progress[t] === 'skipped');
+        const timedOut = Object.keys(progress).filter(t => progress[t] === 'timed_out');
+
+        const allTerminal = Object.values(progress).every(status =>
+            ['completed', 'failed', 'skipped', 'timed_out'].includes(status)
+        );
+        const allSuccessful = failed.length === 0 && skipped.length === 0 && timedOut.length === 0;
+
+        let summary = 'Deep Diagnostics Summary\n\n';
+
+        if (allSuccessful && allTerminal) {
+            summary += '✅ All tools completed successfully.\n\n';
+        } else {
+            summary += '⚠️ Partial completion:\n';
+            if (completed.length) summary += `  ✅ Completed: ${completed.join(', ')}\n`;
+            if (failed.length) summary += `  ❌ Failed: ${failed.join(', ')}\n`;
+            if (skipped.length) summary += `  ⏭️ Skipped: ${skipped.join(', ')}\n`;
+            if (timedOut.length) summary += `  ⏱️ Timed out: ${timedOut.join(', ')}\n`;
+            summary += '\n';
+        }
+
+        // Handle whatFound as array or string
+        if (run.summary?.whatFound) {
+            const findings = Array.isArray(run.summary.whatFound)
+                ? run.summary.whatFound.map((f: string) => `- ${f}`).join('\n')
+                : String(run.summary.whatFound).replace(/\\n/g, '\n');
+            summary += 'Findings:\n' + findings + '\n\n';
+        }
+
+        if (run.evidence?.length) {
+            const evidenceList = run.evidence
+                .map((e: any) => `- ${e.title || e.type}`)
+                .join('\n');
+            summary += `Evidence (${run.evidence.length}):\n${evidenceList}`;
+        }
+
+        return summary;
+    };
+
+    // Helper to derive overall status from a confirmation item
+    const getDerivedStatus = (item: ChatConfirmation): 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED' => {
+        if (item.status === 'pending') return 'PENDING';
+        if (item.status === 'canceled') return 'FAILED';
+
+        const progress = item.progress || {};
+        const statuses = Object.values(progress);
+
+        if (statuses.length === 0) return 'RUNNING';
+
+        const hasActive = statuses.some(s => ['pending', 'in_progress', 'queued'].includes(s));
+        const hasFailed = statuses.some(s => ['failed', 'skipped', 'timed_out'].includes(s));
+        const allTerminal = statuses.every(s => ['completed', 'failed', 'skipped', 'timed_out'].includes(s));
+
+        if (hasActive) return 'RUNNING';
+        if (allTerminal && !hasFailed) return 'DONE';
+        if (hasFailed) return 'FAILED';
+        return 'RUNNING'; // Default
+    };
+
+    // Card-based confirmation handlers (single source of truth)
+    const startDeepDiagnosticsPolling = (runId: string, confirmedTools: string[], confirmationId: string, initialProgress: ChatConfirmation['progress'] = {}) => {
+        const maxDuration = 5 * 60 * 1000; // 5 min timeout
+        const pollInterval = 3000; // 3s
         const startTime = Date.now();
 
+        // Closure variable (not state/ref) for the polling loop
+        // Seeded with initialProgress from the confirm response
+        let lastProgress: NonNullable<ChatConfirmation['progress']> = { ...initialProgress };
+
+        const isTerminalStatus = (status: string): boolean => {
+            return ['completed', 'failed', 'skipped', 'timed_out'].includes(status);
+        };
+
         const poll = async () => {
-            try {
-                const run = await getRun(runId);
+            const elapsedTime = Date.now() - startTime;
 
-                // Use ref to get current merged tools
-                const currentTools = activeDeepToolsRef.current.length > 0
-                    ? activeDeepToolsRef.current
-                    : initialTools;
+            // Timeout check
+            if (elapsedTime > maxDuration) {
+                const refTools = activeDeepToolsRef.current;
+                const currentTools = (refTools && refTools.length > 0) ? refTools : confirmedTools;
 
-                const progress: { [tool: string]: 'queued' | 'pending' | 'in_progress' | 'completed' | 'failed' | 'timed_out' } = {};
-                let allComplete = true;
-
-                for (const tool of currentTools) {
-                    const job = run.asyncJobs?.[tool];
-                    if (!job) {
-                        progress[tool] = 'queued';
-                        allComplete = false;
-                    } else {
-                        progress[tool] = job.status as any;
-                        if (job.status === 'pending' || job.status === 'in_progress') {
-                            allComplete = false;
-                        }
+                const finalProgress = { ...lastProgress };
+                currentTools.forEach(tool => {
+                    if (!isTerminalStatus(finalProgress[tool] || 'queued')) {
+                        finalProgress[tool] = 'timed_out';
                     }
-                }
+                });
 
                 dispatch({
                     type: 'UPDATE_CONFIRMATION_STATUS',
                     confirmationId,
                     status: 'confirmed',
-                    progress
+                    progress: finalProgress
                 });
 
-                if (allComplete || Date.now() - startTime > maxDuration) {
-                    await generateDeepSummary(runId);
+                // Generate summary for partial results
+                try {
+                    const run = await getRun(runId);
+                    if (run) {
+                        const confirmItem = { progress: finalProgress } as ChatConfirmation;
+                        const summary = generateDeepSummary(run, confirmItem);
+                        dispatch({
+                            type: 'ADD_TO_HISTORY',
+                            msg: {
+                                role: 'assistant',
+                                content: summary,
+                                timestamp: new Date().toISOString()
+                            }
+                        });
+                    }
+                } catch (e) {
+                    console.error('Summary generation failed on timeout:', e);
+                }
+
+                dispatch({ type: 'FINISH_DEEP_DIAGNOSTICS' });
+                stopDeepPolling();
+                return;
+            }
+
+            try {
+                const run = await getRun(runId);
+                if (!run) {
+                    stopDeepPolling();
                     return;
                 }
 
-                deepPollingTimerRef.current = setTimeout(poll, pollInterval) as unknown as number;
+                const refTools = activeDeepToolsRef.current;
+                const currentTools = (refTools && refTools.length > 0) ? refTools : confirmedTools;
+
+                const newProgress: NonNullable<ChatConfirmation['progress']> = {};
+
+                // 1. Preserve terminal statuses (never regress)
+                Object.entries(lastProgress).forEach(([tool, status]) => {
+                    if (isTerminalStatus(status)) {
+                        newProgress[tool] = status;
+                    }
+                });
+
+                // 2. Update from run.asyncJobs (object map from backend)
+                if (run.asyncJobs) {
+                    for (const [tool, job] of Object.entries(run.asyncJobs)) {
+                        if (!newProgress[tool]) { // Only if not already terminal
+                            newProgress[tool] = (job as any).status || 'pending';
+                        }
+                    }
+                }
+
+                // 3. Ensure all current tools have a status
+                currentTools.forEach(tool => {
+                    if (!newProgress[tool]) {
+                        newProgress[tool] = 'queued';
+                    }
+                });
+
+                // Update closure variable
+                lastProgress = newProgress;
+
+                // Update state
+                dispatch({
+                    type: 'UPDATE_CONFIRMATION_STATUS',
+                    confirmationId,
+                    status: 'confirmed',
+                    progress: newProgress
+                });
+
+                // 4. Check if all tools are terminal
+                const allTerminal = currentTools.every(tool =>
+                    isTerminalStatus(newProgress[tool] || 'queued')
+                );
+
+                if (allTerminal) {
+                    const confirmItem = { progress: newProgress } as ChatConfirmation;
+                    const summary = generateDeepSummary(run, confirmItem);
+                    dispatch({
+                        type: 'ADD_TO_HISTORY',
+                        msg: {
+                            role: 'assistant',
+                            content: summary,
+                            timestamp: new Date().toISOString()
+                        }
+                    });
+
+                    dispatch({ type: 'FINISH_DEEP_DIAGNOSTICS' });
+                    stopDeepPolling();
+                    return;
+                }
+
+                // Schedule next poll
+                deepPollingTimerRef.current = window.setTimeout(poll, pollInterval);
             } catch (err) {
-                console.error('Polling error:', err);
-                stopDeepPolling();
-                dispatch({ type: 'SET_ERROR', error: 'Deep diagnostics polling failed' });
-                dispatch({ type: 'FINISH_DEEP_DIAGNOSTICS' });
+                console.error('Deep polling error:', err);
+                // Keep polling or stop after X consecutive errors?
+                // For now, retry
+                deepPollingTimerRef.current = window.setTimeout(poll, pollInterval);
             }
         };
 
+        // Start polling loop
         poll();
     };
 
@@ -660,24 +835,24 @@ export function ChatPanel() {
 
         if (isDiagnosticIntent && detectedTarget && detectedTarget !== currentTarget) {
             // NEW TARGET DETECTED - start fresh diagnostic
-            const newSessionId = `session_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`;
-            localStorage.setItem('tracepilot_session_id', newSessionId);
+            const newId = `session_${Date.now()}`;
+            localStorage.setItem('tracepilot_session_id', newId);
             localStorage.removeItem(UI_STATE_KEY); // Clear stale persisted state
 
             dispatch({
                 type: 'RESET_WITH_SESSION',
-                sessionId: newSessionId
+                sessionId: newId
             });
 
             // Pass new sessionId and replyTo to handlePlaybookStart
-            await handlePlaybookStart(messageText, newSessionId, detectedTarget, capturedReplyTo);
+            await handlePlaybookStart(messageText, newId, detectedTarget, capturedReplyTo);
             return;
         }
 
         if (phase === 'idle') {
             await handlePlaybookStart(messageText, undefined, undefined, capturedReplyTo);
         } else {
-            await handleAgentTurn(messageText);
+            await handleAgentTurn(messageText, undefined, capturedReplyTo); // ✅ PASS IT
         }
     };
 
@@ -743,8 +918,8 @@ export function ChatPanel() {
         }
     };
 
-    const handleAgentTurn = async (message: string, confirmedTools?: string[]) => {
-        dispatch({ type: 'START_AGENT', content: message });
+    const handleAgentTurn = async (message: string, confirmedTools?: string[], replyTo?: typeof state.replyTo) => {
+        dispatch({ type: 'START_AGENT', content: message, replyTo });
 
         try {
             const events = sendAgentMessageStreaming({
@@ -844,18 +1019,10 @@ export function ChatPanel() {
 
         try {
             // 1. Update confirmation status immediately
-            dispatch({ type: 'UPDATE_CONFIRMATION_STATUS', confirmationId, status: 'confirmed' });
+            // (Wait until we have backend data for initial progress seeding)
 
-            // 2. Transition to running_deep phase
-            dispatch({
-                type: 'START_DEEP_DIAGNOSTICS',
-                activeDeep: {
-                    runId: currentRunId,
-                    tools,
-                    confirmationId,
-                    approved: true
-                }
-            });
+            // 2. Seed ref immediately
+            activeDeepToolsRef.current = tools;
 
             // 3. API call
             const response = await fetch(`${API_BASE_URL}/api/deep/confirm`, {
@@ -870,11 +1037,60 @@ export function ChatPanel() {
             });
 
             if (!response.ok) {
-                throw new Error('Confirmation failed');
+                const errorData = await response.json().catch(() => ({}));
+                throw new Error(errorData.error || 'Confirmation failed');
             }
 
-            // 4. Start polling
-            startDeepDiagnosticsPolling(currentRunId, tools, confirmationId);
+            const result = await response.json();
+
+            // 4. Build initial progress from actual backend shape
+            // immediateToolsExecuted: string[], asyncJobs: string[], skippedTools: {tool, reason}[]
+            const initialProgress: NonNullable<ChatConfirmation['progress']> = {};
+            const toolNotes: Record<string, string> = {};
+
+            result.immediateToolsExecuted?.forEach((tool: string) => {
+                initialProgress[tool] = 'completed';
+            });
+
+            result.asyncJobs?.forEach((tool: string) => {
+                if (!initialProgress[tool]) {
+                    initialProgress[tool] = 'pending';
+                }
+            });
+
+            result.skippedTools?.forEach(({ tool, reason }: { tool: string; reason: string }) => {
+                initialProgress[tool] = 'skipped';
+                toolNotes[tool] = `Skipped: ${reason}`;
+            });
+
+            tools.forEach(tool => {
+                if (!initialProgress[tool]) {
+                    initialProgress[tool] = 'queued';
+                }
+            });
+
+            // 5. Update confirmation in history with initial progress
+            dispatch({
+                type: 'UPDATE_CONFIRMATION_STATUS',
+                confirmationId,
+                status: 'confirmed',
+                progress: initialProgress,
+                toolNotes
+            });
+
+            // 6. Transition to running_deep phase
+            dispatch({
+                type: 'START_DEEP_DIAGNOSTICS',
+                activeDeep: {
+                    runId: currentRunId,
+                    tools,
+                    confirmationId,
+                    approved: true
+                }
+            });
+
+            // 7. Start polling seeded with initial progress
+            startDeepDiagnosticsPolling(currentRunId, tools, confirmationId, initialProgress);
         } catch (err) {
             dispatch({ type: 'SET_ERROR', error: err instanceof Error ? err.message : 'Failed to confirm deep tests' });
         }
@@ -1195,7 +1411,15 @@ export function ChatPanel() {
                                             <button onClick={handleDownloadReport} className="report-btn">
                                                 📄 Download Report
                                             </button>
-                                            <button onClick={() => dispatch({ type: 'RESET' })} className="reset-btn">
+                                            <button
+                                                onClick={() => {
+                                                    const newId = `session_${Date.now()}`;
+                                                    localStorage.setItem('tracepilot_session_id', newId);
+                                                    localStorage.removeItem(UI_STATE_KEY);
+                                                    dispatch({ type: 'RESET' });
+                                                }}
+                                                className="reset-btn"
+                                            >
                                                 🔄 New Diagnostic
                                             </button>
                                             {currentRunId && (
@@ -1273,7 +1497,13 @@ export function ChatPanel() {
                                         {item.role === 'assistant' ? 'TracePilot' : 'You'} • {new Date(item.timestamp).toLocaleTimeString()}
                                     </div>
                                     {item.replyTo && (
-                                        <div className="reply-indicator">
+                                        <div
+                                            className="reply-indicator clickable"
+                                            onClick={() => {
+                                                const el = document.getElementById(item.replyTo!.id);
+                                                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                            }}
+                                        >
                                             ↩ Replying to: "{item.replyTo.excerpt}"
                                         </div>
                                     )}
@@ -1288,6 +1518,7 @@ export function ChatPanel() {
                                                     replyTo: { id: `msg-${idx}`, timestamp: item.timestamp, excerpt }
                                                 });
                                             }}
+                                            id={`msg-${idx}`}
                                         >
                                             ↩ Reply
                                         </button>
@@ -1296,10 +1527,12 @@ export function ChatPanel() {
                             );
                         } else if (item.kind === 'confirmation') {
                             return (
-                                <div key={item.id} className="confirmation-card">
+                                <div key={item.id} className="confirmation-card" id={item.id}>
                                     <div className="confirmation-header">
                                         <strong>Deep Diagnostics Request</strong>
-                                        <span className={`status-badge status-${item.status}`}>{item.status}</span>
+                                        <span className={`status-badge status-${getDerivedStatus(item).toLowerCase()}`}>
+                                            {getDerivedStatus(item)}
+                                        </span>
                                     </div>
                                     <div className="confirmation-body">
                                         <p>{item.reason}</p>
@@ -1310,9 +1543,14 @@ export function ChatPanel() {
                                         {item.progress && (
                                             <div className="progress-list">
                                                 {Object.entries(item.progress).map(([tool, status]) => (
-                                                    <div key={tool} className="progress-item">
-                                                        <span>{tool}:</span>
-                                                        <span className={`status-${status}`}>{status}</span>
+                                                    <div key={tool} className="progress-item-container">
+                                                        <div className="progress-item">
+                                                            <span>{tool}:</span>
+                                                            <span className={`status-${status}`}>{status}</span>
+                                                        </div>
+                                                        {item.toolNotes?.[tool] && (
+                                                            <div className="tool-note">{item.toolNotes[tool]}</div>
+                                                        )}
                                                     </div>
                                                 ))}
                                             </div>
