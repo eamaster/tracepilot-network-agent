@@ -1544,3 +1544,213 @@ body {
     top: 0.6rem;
   }
 }
+
+
+/* Reply UI Styles */
+.reply-action {
+  display: inline-block;
+  margin-top: 0.5rem;
+  padding: 0.25rem 0.75rem;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.reply-action:hover {
+  background: var(--bg-lighter);
+  color: var(--text);
+  border-color: var(--primary);
+}
+
+.reply-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 1rem;
+  margin: 0.5rem 0;
+  background: var(--bg-lighter);
+  border-left: 3px solid var(--primary);
+  border-radius: 4px;
+  font-size: 0.9rem;
+  color: var(--text-dim);
+}
+
+.reply-chip-clear {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  font-size: 1.2rem;
+  cursor: pointer;
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  transition: all 0.2s ease;
+}
+
+.reply-chip-clear:hover {
+  background: var(--error);
+  color: var(--text);
+}
+
+/* Notice Banner */
+.notice-banner {
+  padding: 0.75rem 1rem;
+  margin: 0.5rem 0;
+  background: linear-gradient(135deg, rgba(0, 102, 255, 0.2), rgba(0, 82, 204, 0.2));
+  border: 1px solid var(--primary);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 500;
+  text-align: center;
+  animation: fadeIn 0.3s ease-in-out;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Confirmation Card Styles */
+.confirmation-card {
+  background: var(--bg-lighter);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warning);
+  border-radius: 8px;
+  padding: 1rem;
+  margin: 1rem 0;
+  animation: slideIn 0.3s ease-out;
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.confirmation-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.confirmation-header strong {
+  font-size: 1.05rem;
+  color: var(--warning);
+}
+
+.status-badge {
+  padding: 0.25rem 0.75rem;
+  border-radius: 12px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.status-pending {
+  background: rgba(255, 187, 51, 0.2);
+  color: var(--warning);
+}
+
+.status-confirmed {
+  background: rgba(0, 200, 81, 0.2);
+  color: var(--success);
+}
+
+.status-canceled,
+.status-cancelled {
+  background: rgba(255, 68, 68, 0.2);
+  color: var(--error);
+}
+
+.status-queued {
+  background: rgba(160, 160, 176, 0.2);
+  color: var(--text-dim);
+}
+
+.status-in_progress {
+  background: rgba(0, 102, 255, 0.2);
+  color: var(--primary);
+}
+
+.status-completed {
+  background: rgba(0, 200, 81, 0.2);
+  color: var(--success);
+}
+
+.status-failed,
+.status-timed_out {
+  background: rgba(255, 68, 68, 0.2);
+  color: var(--error);
+}
+
+.confirmation-body {
+  color: var(--text);
+}
+
+.tools-list {
+  margin: 0.75rem 0;
+  padding: 0.75rem;
+  background: var(--bg);
+  border-radius: 4px;
+  font-size: 0.9rem;
+}
+
+.tools-list strong {
+  margin-right: 0.5rem;
+  color: var(--text-dim);
+}
+
+.estimated-cost {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-dim);
+}
+
+.progress-list {
+  margin-top: 1rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.progress-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  background: var(--bg);
+  border-radius: 4px;
+  font-size: 0.85rem;
+}
+
+.progress-item span:first-child {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.progress-item span:last-child {
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}

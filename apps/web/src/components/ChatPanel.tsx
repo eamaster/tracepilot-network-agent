@@ -3,21 +3,48 @@ import { getReport, getRun, getTools, type ChatResponse, type ToolMeta, API_BASE
 import { sendChatMessageStreaming, sendAgentMessageStreaming } from '../lib/sse-client';
 import { parseTarget } from '@tracepilot/shared';
 
-const UI_STATE_KEY = 'tracepilot_ui_state_v1';
+const UI_STATE_KEY = 'tracepilot_ui_state_v2'; // Bumped for ChatItem migration
 
-type Phase = 'idle' | 'running_playbook' | 'ready' | 'running_agent' | 'awaiting_confirmation';
+type Phase = 'idle' | 'running_playbook' | 'ready' | 'running_agent' | 'awaiting_confirmation' | 'running_deep';
+
+// ChatItem union types
+type ChatMessage = {
+    kind: 'text';
+    role: 'user' | 'assistant';
+    content: string;
+    timestamp: string;
+};
+
+type ChatConfirmation = {
+    kind: 'confirmation';
+    id: string;
+    runId: string;
+    confirmKey: string;
+    timestamp: string;
+    context: 'playbook' | 'agent';
+    tools: string[];
+    reason: string;
+    estimatedCost?: string;
+    status: 'pending' | 'confirmed' | 'canceled';
+    progress?: {
+        [toolName: string]: 'queued' | 'pending' | 'in_progress' | 'completed' | 'failed' | 'timed_out';
+    };
+};
+
+type ChatItem = ChatMessage | ChatConfirmation;
 
 interface State {
     phase: Phase;
     sessionId: string;
     currentRunId: string | null;
-    currentTarget: string | null; // NEW: explicit target tracking
-    conversationHistory: Array<{ role: 'user' | 'assistant'; content: string; timestamp: string }>;
+    currentTarget: string | null;
+    conversationHistory: ChatItem[]; // Updated to ChatItem union
     streamingEvidence: any[];
     streamingMessages: Array<{ role: string; content: string; timestamp: string }>;
     draftAssistant: string;
     result: ChatResponse | null;
     error: string | null;
+    notice: string | null; // For non-error notices
     pendingConfirmation: {
         tools: string[];
         reason: string;
@@ -25,7 +52,15 @@ interface State {
         context: 'playbook' | 'agent';
         lastUserMessage?: string;
     } | null;
-    replyTo: { id: string; timestamp: string } | null; // NEW: Reply UX state
+    pendingConfirmationId: string | null; // Track confirmation in history
+    activeDeep: {
+        runId: string;
+        tools: string[];
+        confirmationId: string;
+        approved: boolean;
+    } | null;
+    pendingAutoConfirm: string[] | null; // Flag for useEffect to handle auto-confirm
+    replyTo: { id: string; timestamp: string } | null;
     leftTab: string;
     composerText: string;
 }
@@ -40,15 +75,20 @@ type Action =
     | { type: 'SET_DRAFT_ASSISTANT'; text: string }
     | { type: 'ADD_TO_HISTORY'; msg: { role: 'user' | 'assistant'; content: string; timestamp: string } }
     | { type: 'REQUEST_CONFIRMATION'; data: NonNullable<State['pendingConfirmation']> }
+    | { type: 'UPDATE_CONFIRMATION_STATUS'; confirmationId: string; status: 'confirmed' | 'canceled'; progress?: ChatConfirmation['progress'] }
     | { type: 'CANCEL_CONFIRMATION' }
+    | { type: 'START_DEEP_DIAGNOSTICS'; activeDeep: NonNullable<State['activeDeep']> }
+    | { type: 'FINISH_DEEP_DIAGNOSTICS' }
+    | { type: 'CLEAR_PENDING_AUTO_CONFIRM' }
     | { type: 'SET_ERROR'; error: string }
+    | { type: 'SET_NOTICE'; notice: string | null }
     | { type: 'SET_COMPOSER_TEXT'; text: string }
     | { type: 'SET_LEFT_TAB'; tab: string }
     | { type: 'FINISH_AGENT' }
-    | { type: 'SET_REPLY_TO'; replyTo: { id: string; timestamp: string } | null } // NEW
-    | { type: 'HYDRATE_BASIC'; data: { sessionId: string; currentRunId: string | null; currentTarget: string | null; phase: Phase; conversationHistory: any[] } } // NEW
-    | { type: 'HYDRATE_FROM_RUN'; run: { runId: string; target: string; evidence: any[]; summary: any } } // NEW
-    | { type: 'RESET_WITH_SESSION'; sessionId: string } // NEW
+    | { type: 'SET_REPLY_TO'; replyTo: { id: string; timestamp: string } | null }
+    | { type: 'HYDRATE_BASIC'; data: { sessionId: string; currentRunId: string | null; currentTarget: string | null; phase: Phase; conversationHistory: ChatItem[] } }
+    | { type: 'HYDRATE_FROM_RUN'; run: { runId: string; target: string; evidence: any[]; summary: any } }
+    | { type: 'RESET_WITH_SESSION'; sessionId: string }
     | { type: 'RESET' };
 
 const getInitialSessionId = () => {
@@ -70,7 +110,11 @@ const initialState: State = {
     draftAssistant: '',
     result: null,
     error: null,
+    notice: null,
     pendingConfirmation: null,
+    pendingConfirmationId: null,
+    activeDeep: null,
+    pendingAutoConfirm: null,
     replyTo: null,
     leftTab: 'summary',
     composerText: '',
@@ -88,7 +132,11 @@ function createInitialState(): State {
         draftAssistant: '',
         result: null,
         error: null,
+        notice: null,
         pendingConfirmation: null,
+        pendingConfirmationId: null,
+        activeDeep: null,
+        pendingAutoConfirm: null,
         replyTo: null,
         leftTab: 'summary',
         composerText: '',
@@ -102,11 +150,16 @@ function reducer(state: State, action: Action): State {
                 ...state,
                 phase: 'running_playbook',
                 currentRunId: null,
-                conversationHistory: [{ role: 'user', content: action.symptom, timestamp: new Date().toISOString() }],
+                conversationHistory: [{ kind: 'text', role: 'user', content: action.symptom, timestamp: new Date().toISOString() }],
                 streamingEvidence: [],
                 streamingMessages: [],
                 result: null,
                 error: null,
+                notice: null,
+                pendingConfirmationId: null,
+                activeDeep: null,
+                pendingAutoConfirm: null,
+                replyTo: null,
                 leftTab: 'log',
                 composerText: '',
             };
@@ -134,12 +187,12 @@ function reducer(state: State, action: Action): State {
                 phase: 'ready',
                 result: action.result,
                 currentRunId: action.result.runId,
-                currentTarget: (action.result as any).target || state.currentTarget, // Track target
-                streamingEvidence: [], // Clear streaming evidence
+                currentTarget: (action.result as any).target || state.currentTarget,
+                streamingEvidence: [],
                 leftTab: 'summary',
                 conversationHistory: [
                     ...state.conversationHistory,
-                    { role: 'assistant', content: playbookSummary, timestamp: new Date().toISOString() }
+                    { kind: 'text', role: 'assistant', content: playbookSummary, timestamp: new Date().toISOString() }
                 ]
             };
         case 'START_AGENT':
@@ -149,9 +202,10 @@ function reducer(state: State, action: Action): State {
                 draftAssistant: '',
                 error: null,
                 composerText: '',
+                replyTo: null,
                 conversationHistory: [
                     ...state.conversationHistory,
-                    { role: 'user', content: action.content, timestamp: new Date().toISOString() }
+                    { kind: 'text', role: 'user', content: action.content, timestamp: new Date().toISOString() }
                 ]
             };
         case 'SET_DRAFT_ASSISTANT':
@@ -160,15 +214,118 @@ function reducer(state: State, action: Action): State {
             return {
                 ...state,
                 phase: 'ready',
-                conversationHistory: [...state.conversationHistory, action.msg],
-                draftAssistant: action.msg.role === 'assistant' ? '' : state.draftAssistant
+                conversationHistory: [...state.conversationHistory, { kind: 'text', ...action.msg }],
+                draftAssistant: action.msg.role === 'assistant' ? '' : state.draftAssistant,
+                replyTo: null
             };
         case 'REQUEST_CONFIRMATION':
-            return { ...state, phase: 'awaiting_confirmation', pendingConfirmation: action.data };
+            // Guard: Don't create confirmation if currentRunId is missing
+            if (!state.currentRunId) {
+                return {
+                    ...state,
+                    notice: 'Preparing run...',
+                };
+            }
+
+            // Create stable confirmKey
+            const toolsKey = [...action.data.tools].sort().join('|');
+            const confirmKey = `${state.currentRunId}:${action.data.context}:${toolsKey}`;
+
+            // Dedupe using item.runId and item.confirmKey
+            const recentConfirmations = state.conversationHistory
+                .filter(item => item.kind === 'confirmation')
+                .slice(-5);
+
+            const isDuplicate = recentConfirmations.some(item => {
+                if (item.kind !== 'confirmation') return false;
+                return item.confirmKey === confirmKey &&
+                    item.runId === state.currentRunId &&
+                    (item.status === 'pending' || item.status === 'confirmed');
+            });
+
+            if (isDuplicate) {
+                return state;
+            }
+
+            // If deep approved, mark for auto-confirm
+            const shouldAutoConfirm = state.activeDeep?.approved &&
+                state.activeDeep.runId === state.currentRunId;
+
+            if (shouldAutoConfirm && state.activeDeep) {
+                const mergedTools = [...new Set([...state.activeDeep!.tools, ...action.data.tools])];
+                const updatedHistory = state.conversationHistory.map(item =>
+                    item.kind === 'confirmation' && item.id === state.activeDeep!.confirmationId
+                        ? { ...item, tools: mergedTools }
+                        : item
+                );
+
+                return {
+                    ...state,
+                    activeDeep: { ...state.activeDeep!, tools: mergedTools },
+                    conversationHistory: updatedHistory,
+                    pendingAutoConfirm: action.data.tools,
+                };
+            }
+
+            const confirmId = `confirm_${confirmKey}_${Date.now()}`;
+
+            return {
+                ...state,
+                phase: 'awaiting_confirmation',
+                pendingConfirmationId: confirmId,
+                conversationHistory: [
+                    ...state.conversationHistory,
+                    {
+                        kind: 'confirmation',
+                        id: confirmId,
+                        runId: state.currentRunId,
+                        confirmKey,
+                        timestamp: new Date().toISOString(),
+                        context: action.data.context,
+                        tools: action.data.tools,
+                        reason: action.data.reason,
+                        estimatedCost: action.data.estimatedCost,
+                        status: 'pending',
+                    }
+                ]
+            };
+        case 'UPDATE_CONFIRMATION_STATUS':
+            return {
+                ...state,
+                conversationHistory: state.conversationHistory.map(item =>
+                    item.kind === 'confirmation' && item.id === action.confirmationId
+                        ? { ...item, status: action.status, progress: action.progress || item.progress }
+                        : item
+                )
+            };
         case 'CANCEL_CONFIRMATION':
-            return { ...state, phase: state.result ? 'ready' : 'idle', pendingConfirmation: null };
-        case 'SET_ERROR':
-            return { ...state, error: action.error, phase: state.result ? 'ready' : 'idle' };
+            return {
+                ...state,
+                phase: state.result ? 'ready' : 'idle',
+                pendingConfirmation: null,
+                pendingConfirmationId: null
+            };
+        case 'START_DEEP_DIAGNOSTICS':
+            return {
+                ...state,
+                phase: 'running_deep',
+                pendingConfirmationId: null,
+                activeDeep: action.activeDeep,
+            };
+        case 'FINISH_DEEP_DIAGNOSTICS':
+            return {
+                ...state,
+                phase: 'ready',
+                draftAssistant: '',
+                activeDeep: null,
+            };
+        case 'CLEAR_PENDING_AUTO_CONFIRM':
+            return {
+                ...state,
+                pendingAutoConfirm: null,
+            };
+        case 'SET_NOTICE':
+            return { ...state, notice: action.notice };
         case 'SET_COMPOSER_TEXT':
             return { ...state, composerText: action.text };
         case 'SET_LEFT_TAB':
@@ -183,7 +340,7 @@ function reducer(state: State, action: Action): State {
                 sessionId: action.data.sessionId,
                 currentRunId: action.data.currentRunId,
                 currentTarget: action.data.currentTarget,
-                phase: action.data.phase === 'running_playbook' || action.data.phase === 'running_agent' ? 'ready' : action.data.phase,
+                phase: action.data.phase === 'running_playbook' || action.data.phase === 'running_agent' || action.data.phase === 'running_deep' ? 'ready' : action.data.phase,
                 conversationHistory: action.data.conversationHistory,
             };
         case 'HYDRATE_FROM_RUN':
@@ -208,7 +365,8 @@ function reducer(state: State, action: Action): State {
         case 'RESET':
             const newId = `session_${Date.now()}`;
             localStorage.setItem('tracepilot_session_id', newId);
-            localStorage.removeItem('tracepilot_ui_state_v1'); // Clear persisted state
+            localStorage.removeItem('tracepilot_ui_state_v1');
+            localStorage.removeItem('tracepilot_ui_state_v2');
             return { ...createInitialState(), sessionId: newId };
         default:
             return state;
@@ -217,7 +375,7 @@ function reducer(state: State, action: Action): State {
 
 export function ChatPanel() {
     const [state, dispatch] = useReducer(reducer, initialState);
-    const { phase, result, error, currentRunId, currentTarget, /* replyTo, */ conversationHistory, streamingEvidence, streamingMessages, draftAssistant, pendingConfirmation, leftTab, composerText, sessionId } = state;
+    const { phase, result, error, notice, currentRunId, currentTarget, replyTo, conversationHistory, streamingMessages, draftAssistant, pendingConfirmation, pendingConfirmationId, activeDeep, pendingAutoConfirm, leftTab, composerText, sessionId } = state;
 
     const [tools, setTools] = useState<ToolMeta[]>([]);
     const [toolsLoading, setToolsLoading] = useState(true);
@@ -225,6 +383,10 @@ export function ChatPanel() {
     const [deepToolsLoading, setDeepToolsLoading] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
     const conversationEndRef = useRef<HTMLDivElement>(null);
+
+    // Refs for deep diagnostics polling
+    const deepPollingTimerRef = useRef<number | null>(null);
+    const activeDeepToolsRef = useRef<string[]>([]);
 
     // Auto-scroll conversation
     useEffect(() => {
@@ -245,20 +407,44 @@ export function ChatPanel() {
             sessionId,
             currentRunId,
             currentTarget,
-            phase: phase === 'awaiting_confirmation' ? 'ready' : phase, // Don't persist transient states
+            phase: (phase === 'awaiting_confirmation' || phase === 'running_deep') ? 'ready' : phase,
             conversationHistory,
         };
         localStorage.setItem(UI_STATE_KEY, JSON.stringify(stateToSave));
     }, [sessionId, currentRunId, currentTarget, phase, conversationHistory]);
 
-    // Hydrate state on mount
+    // Hydrate state on mount with v2 migration
     useEffect(() => {
         const hydrateState = async () => {
-            const saved = localStorage.getItem(UI_STATE_KEY);
+            // Try v2 first
+            let saved = localStorage.getItem('tracepilot_ui_state_v2');
+            let needsMigration = false;
+
+            if (!saved) {
+                // Fall back to v1 and migrate
+                saved = localStorage.getItem('tracepilot_ui_state_v1');
+                needsMigration = true;
+
+                if (saved) {
+                    localStorage.removeItem('tracepilot_ui_state_v1');
+                }
+            }
+
             if (!saved) return;
 
             try {
                 const parsed = JSON.parse(saved);
+
+                // Migrate v1 -> v2: add kind:'text' if missing
+                let history = parsed.conversationHistory || [];
+                if (needsMigration) {
+                    history = history.map((item: any) =>
+                        item.kind ? item : { kind: 'text', ...item }
+                    );
+                }
+
+                // Force phase to ready if it was running_deep
+                const phase = parsed.phase === 'running_deep' ? 'ready' : parsed.phase;
 
                 // Hydrate basic state first
                 dispatch({
@@ -267,8 +453,8 @@ export function ChatPanel() {
                         sessionId: parsed.sessionId,
                         currentRunId: parsed.currentRunId,
                         currentTarget: parsed.currentTarget,
-                        phase: parsed.phase,
-                        conversationHistory: parsed.conversationHistory || []
+                        phase,
+                        conversationHistory: history
                     }
                 });
 
@@ -290,7 +476,8 @@ export function ChatPanel() {
             } catch (err) {
                 // Hydration failed - clean reset
                 console.error('Hydration failed:', err);
-                localStorage.removeItem(UI_STATE_KEY);
+                localStorage.removeItem('tracepilot_ui_state_v1');
+                localStorage.removeItem('tracepilot_ui_state_v2');
                 localStorage.removeItem('tracepilot_session_id');
                 dispatch({ type: 'RESET' });
             }
@@ -316,9 +503,144 @@ export function ChatPanel() {
         return `~${seconds}s`;
     };
 
+    // Helper to stop deep diagnostics polling
+    const stopDeepPolling = () => {
+        if (deepPollingTimerRef.current) {
+            clearTimeout(deepPollingTimerRef.current);
+            deepPollingTimerRef.current = null;
+        }
+    };
+
+    // Auto-confirm helper (called via useEffect)
+    const handleAutoConfirm = async (runId: string, newTools: string[]) => {
+        // Update ref with merged tools
+        activeDeepToolsRef.current = activeDeep?.tools || [];
+
+        await fetch(`${API_BASE_URL}/api/deep/confirm`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                runId,
+                confirmed: true,
+                tools: newTools,
+            }),
+        });
+
+        // Restart polling with merged tools
+        if (activeDeep) {
+            stopDeepPolling();
+            startDeepDiagnosticsPolling(runId, activeDeep.tools, activeDeep.confirmationId);
+        }
+    };
+
+    // Generate deterministic summary from run evidence
+    const generateDeepSummary = async (runId: string) => {
+        try {
+            const run = await getRun(runId);
+
+            const newEvidence = run.evidence || [];
+            const evidenceTitles = newEvidence.map((e: any) => `• ${e.title}`).join('\\n');
+            const summaryContent = `Deep diagnostics complete. I've updated the evidence with comprehensive scans:\\n\\n${evidenceTitles}\\n\\nKey findings:\\n${run.summary?.whatFound.map((f: any) => `• ${f}`).join('\\n') || 'Analysis complete.'}`;
+
+            dispatch({
+                type: 'ADD_TO_HISTORY',
+                msg: {
+                    role: 'assistant',
+                    content: summaryContent,
+                    timestamp: new Date().toISOString()
+                }
+            });
+        } finally {
+            stopDeepPolling();
+            dispatch({ type: 'FINISH_DEEP_DIAGNOSTICS' });
+        }
+    };
+
+    // Start polling for deep diagnostics completion
+    const startDeepDiagnosticsPolling = async (
+        runId: string,
+        initialTools: string[],
+        confirmationId: string
+    ) => {
+        stopDeepPolling();
+
+        const pollInterval = 3000;
+        const maxDuration = 300000;
+        const startTime = Date.now();
+
+        const poll = async () => {
+            try {
+                const run = await getRun(runId);
+
+                // Use ref to get current merged tools
+                const currentTools = activeDeepToolsRef.current.length > 0
+                    ? activeDeepToolsRef.current
+                    : initialTools;
+
+                const progress: { [tool: string]: 'queued' | 'pending' | 'in_progress' | 'completed' | 'failed' | 'timed_out' } = {};
+                let allComplete = true;
+
+                for (const tool of currentTools) {
+                    const job = run.asyncJobs?.[tool];
+                    if (!job) {
+                        progress[tool] = 'queued';
+                        allComplete = false;
+                    } else {
+                        progress[tool] = job.status as any;
+                        if (job.status === 'pending' || job.status === 'in_progress') {
+                            allComplete = false;
+                        }
+                    }
+                }
+
+                dispatch({
+                    type: 'UPDATE_CONFIRMATION_STATUS',
+                    confirmationId,
+                    status: 'confirmed',
+                    progress
+                });
+
+                if (allComplete || Date.now() - startTime > maxDuration) {
+                    await generateDeepSummary(runId);
+                    return;
+                }
+
+                deepPollingTimerRef.current = setTimeout(poll, pollInterval) as unknown as number;
+            } catch (err) {
+                console.error('Polling error:', err);
+                stopDeepPolling();
+                dispatch({ type: 'SET_ERROR', error: 'Deep diagnostics polling failed' });
+                dispatch({ type: 'FINISH_DEEP_DIAGNOSTICS' });
+            }
+        };
+
+        poll();
+    };
+
+    // Auto-confirm effect
+    useEffect(() => {
+        if (pendingAutoConfirm && currentRunId) {
+            handleAutoConfirm(currentRunId, pendingAutoConfirm);
+            dispatch({ type: 'CLEAR_PENDING_AUTO_CONFIRM' });
+        }
+    }, [pendingAutoConfirm, currentRunId]);
+
+    // Cleanup polling on unmount
+    useEffect(() => {
+        return () => stopDeepPolling();
+    }, []);
+
+
     const onSendMessage = async (text?: string) => {
         const messageText = text || composerText;
         if (!messageText.trim() || phase === 'running_playbook' || phase === 'running_agent' || phase === 'awaiting_confirmation') {
+            return;
+        }
+
+        // Block sending during running_deep with notice
+        if (phase === 'running_deep') {
+            dispatch({ type: 'SET_NOTICE', notice: 'Deep diagnostics running; please wait...' });
+            setTimeout(() => dispatch({ type: 'SET_NOTICE', notice: null }), 3000);
             return;
         }
 
@@ -524,8 +846,9 @@ export function ChatPanel() {
         }
     };
 
+
     const handlePlaybookConfirm = async (confirmedTools: string[]) => {
-        if (!currentRunId) return;
+        if (!currentRunId || !pendingConfirmationId) return;
 
         try {
             const response = await fetch(`${API_BASE_URL}/api/deep/confirm`, {
@@ -543,23 +866,31 @@ export function ChatPanel() {
                 throw new Error('Confirmation failed');
             }
 
-            // Immediately refresh to show synchronous deep tool results
-            const updatedRun = await getRun(currentRunId);
+            // Transition to running_deep phase and start polling
             dispatch({
-                type: 'FINISH_PLAYBOOK', result: {
-                    runId: updatedRun.id,
-                    messages: updatedRun.messages ?? [],
-                    evidence: updatedRun.evidence ?? [],
-                    summary: updatedRun.summary ?? { whatChecked: [], whatFound: [], nextSteps: [] },
+                type: 'START_DEEP_DIAGNOSTICS',
+                activeDeep: {
+                    runId: currentRunId,
+                    tools: confirmedTools,
+                    confirmationId: pendingConfirmationId,
+                    approved: true
                 }
             });
 
-            // Start polling for async deep test results
-            await pollRunUntilComplete(currentRunId);
+            // Update confirmation status to confirmed  
+            dispatch({
+                type: 'UPDATE_CONFIRMATION_STATUS',
+                confirmationId: pendingConfirmationId,
+                status: 'confirmed'
+            });
+
+            // Start polling for async completion
+            startDeepDiagnosticsPolling(currentRunId, confirmedTools, pendingConfirmationId);
         } catch (err) {
             dispatch({ type: 'SET_ERROR', error: err instanceof Error ? err.message : 'Failed to confirm deep tests' });
         }
     };
+
 
     const handleCancelConfirm = () => {
         dispatch({
@@ -571,57 +902,6 @@ export function ChatPanel() {
             }
         });
         dispatch({ type: 'CANCEL_CONFIRMATION' });
-    };
-
-    const pollRunUntilComplete = async (runId: string) => {
-        const maxPolls = 60; // 5 minutes at 5-second intervals
-        let attempts = 0;
-
-        const interval = setInterval(async () => {
-            attempts++;
-
-            if (attempts > maxPolls) {
-                clearInterval(interval);
-                dispatch({ type: 'SET_ERROR', error: 'Deep test timed out after 5 minutes' });
-                return;
-            }
-
-            try {
-                const run = await getRun(runId);
-
-                // Check if all async jobs completed or timed out
-                const allDone =
-                    !run.asyncJobs ||
-                    Object.values(run.asyncJobs).every(
-                        (job: any) =>
-                            job.status === 'completed' ||
-                            job.status === 'timed_out' ||
-                            job.status === 'failed'
-                    );
-
-                if (allDone) {
-                    clearInterval(interval);
-                    dispatch({
-                        type: 'FINISH_PLAYBOOK', result: {
-                            runId: run.id,
-                            messages: [],
-                            evidence: run.evidence,
-                            summary: run.summary,
-                        }
-                    });
-                } else {
-                    // Update streaming evidence with any new results
-                    run.evidence.forEach((e: any) => {
-                        if (!streamingEvidence.find((se: any) => se.id === e.id)) {
-                            dispatch({ type: 'ADD_STREAMING_EVIDENCE', evidence: e });
-                        }
-                    });
-                }
-            } catch (err) {
-                clearInterval(interval);
-                dispatch({ type: 'SET_ERROR', error: 'Failed to poll deep test status' });
-            }
-        }, 5000); // Poll every 5 seconds
     };
 
     // Handle Run Deep Diagnostics button click
@@ -998,14 +1278,58 @@ export function ChatPanel() {
                         <div className="empty-message">Enter a target above to start diagnostics.</div>
                     )}
 
-                    {conversationHistory.map((msg, idx) => (
-                        <div key={idx} className={`message-bubble ${msg.role}`}>
-                            <div className="message-header">
-                                {msg.role === 'assistant' ? 'TracePilot' : 'You'} • {new Date(msg.timestamp).toLocaleTimeString()}
-                            </div>
-                            <div className="message-content">{msg.content}</div>
-                        </div>
-                    ))}
+
+                    {conversationHistory.map((item, idx) => {
+                        if (item.kind === 'text') {
+                            return (
+                                <div key={idx} className={`message-bubble ${item.role}`}>
+                                    <div className="message-header">
+                                        {item.role === 'assistant' ? 'TracePilot' : 'You'} • {new Date(item.timestamp).toLocaleTimeString()}
+                                    </div>
+                                    <div className="message-content">{item.content}</ div>
+                                    {item.role === 'assistant' && (
+                                        <button
+                                            className="reply-action"
+                                            onClick={() => dispatch({
+                                                type: 'SET_REPLY_TO',
+                                                replyTo: { id: `msg-${idx}`, timestamp: item.timestamp }
+                                            })}
+                                        >
+                                            ↩ Reply
+                                        </button>
+                                    )}
+                                </div>
+                            );
+                        } else if (item.kind === 'confirmation') {
+                            return (
+                                <div key={item.id} className="confirmation-card">
+                                    <div className="confirmation-header">
+                                        <strong>Deep Diagnostics Request</strong>
+                                        <span className={`status-badge status-${item.status}`}>{item.status}</span>
+                                    </div>
+                                    <div className="confirmation-body">
+                                        <p>{item.reason}</p>
+                                        <div className="tools-list">
+                                            <strong>Tools:</strong> {item.tools.join(', ')}
+                                        </div>
+                                        {item.estimatedCost && <div className="estimated-cost">Est. cost: {item.estimatedCost}</div>}
+                                        {item.progress && (
+                                            <div className="progress-list">
+                                                {Object.entries(item.progress).map(([tool, status]) => (
+                                                    <div key={tool} className="progress-item">
+                                                        <span>{tool}:</span>
+                                                        <span className={`status-${status}`}>{status}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        }
+                        return null;
+                    })}
+
 
                     {/* Show draft assistant message while streaming */}
                     {draftAssistant && (
@@ -1056,10 +1380,30 @@ export function ChatPanel() {
                     <div ref={conversationEndRef} />
                 </div>
 
+                {/* Reply Chip - shown when replying */}
+                {replyTo && (
+                    <div className="reply-chip">
+                        <span>↩ Replying to message from {new Date(replyTo.timestamp).toLocaleTimeString()}</span>
+                        <button
+                            className="reply-chip-clear"
+                            onClick={() => dispatch({ type: 'SET_REPLY_TO', replyTo: null })}
+                        >
+                            ✕
+                        </button>
+                    </div>
+                )}
+
+                {/* Notice Display */}
+                {notice && (
+                    <div className="notice-banner">
+                        {notice}
+                    </div>
+                )}
+
                 {/* Single Unified Composer */}
                 <form
                     onSubmit={(e) => { e.preventDefault(); onSendMessage(); }}
-                    className={`composer-container ${phase === 'running_playbook' || phase === 'running_agent' || phase === 'awaiting_confirmation' ? 'disabled' : ''}`}
+                    className={`composer-container ${phase === 'running_playbook' || phase === 'running_agent' || phase === 'running_deep' || phase === 'awaiting_confirmation' ? 'disabled' : ''}`}
                 >
                     <input
                         ref={inputRef}
@@ -1069,19 +1413,21 @@ export function ChatPanel() {
                         placeholder={
                             phase === 'awaiting_confirmation'
                                 ? "Confirm or cancel the deep test request above…"
-                                : phase === 'idle'
-                                    ? "Enter a domain, IP, or URL..."
-                                    : "Ask a follow-up or request deeper checks..."
+                                : phase === 'running_deep'
+                                    ? "Deep diagnostics running..."
+                                    : phase === 'idle'
+                                        ? "Enter a domain, IP, or URL..."
+                                        : "Ask a follow-up or request deeper checks..."
                         }
                         className="composer-input"
-                        disabled={phase === 'running_playbook' || phase === 'running_agent' || phase === 'awaiting_confirmation'}
+                        disabled={phase === 'running_playbook' || phase === 'running_agent' || phase === 'running_deep' || phase === 'awaiting_confirmation'}
                     />
                     <button
                         type="submit"
                         className="composer-submit"
-                        disabled={phase === 'running_playbook' || phase === 'running_agent' || phase === 'awaiting_confirmation' || !composerText.trim()}
+                        disabled={phase === 'running_playbook' || phase === 'running_agent' || phase === 'running_deep' || phase === 'awaiting_confirmation' || !composerText.trim()}
                     >
-                        {phase.startsWith('running') ? 'Processing...' : 'Send'}
+                        {phase.startsWith('running') || phase === 'running_deep' ? 'Processing...' : 'Send'}
                     </button>
                 </form>
             </div>
