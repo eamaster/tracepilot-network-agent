@@ -3,6 +3,22 @@ import { getReport, getRun, getTools, type ChatResponse, type ToolMeta, API_BASE
 import { sendChatMessageStreaming, sendAgentMessageStreaming } from '../lib/sse-client';
 import { parseTarget } from '@tracepilot/shared';
 
+// Simple markdown renderer component
+function MarkdownText({ content }: { content: string }) {
+    // Convert markdown to HTML
+    const renderMarkdown = (text: string) => {
+        return text
+            // Bold: **text** -> <strong>text</strong>
+            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+            // Inline code: `text` -> <code>text</code>
+            .replace(/`(.+?)`/g, '<code>$1</code>')
+            // Line breaks
+            .replace(/\n/g, '<br/>');
+    };
+
+    return <span dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }} />;
+}
+
 const UI_STATE_KEY = 'tracepilot_ui_state_v2'; // Bumped for ChatItem migration
 
 type Phase = 'idle' | 'running_playbook' | 'ready' | 'running_agent' | 'awaiting_confirmation' | 'running_deep';
@@ -1524,7 +1540,9 @@ export function ChatPanel() {
                                             ↩ Replying to: "{item.replyTo.excerpt}"
                                         </div>
                                     )}
-                                    <div className="message-content">{item.content}</div>
+                                    <div className="message-content">
+                                        <MarkdownText content={item.content} />
+                                    </div>
                                     {item.role === 'assistant' && (
                                         <button
                                             className="reply-action"
@@ -1600,7 +1618,9 @@ export function ChatPanel() {
                     {draftAssistant && (
                         <div className="message-bubble assistant draft">
                             <div className="message-header">TracePilot • Streaming...</div>
-                            <div className="message-content">{draftAssistant}</div>
+                            <div className="message-content">
+                                <MarkdownText content={draftAssistant} />
+                            </div>
                         </div>
                     )}
 
