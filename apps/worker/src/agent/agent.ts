@@ -81,6 +81,66 @@ function buildSystemContext(session: Session): string {
 }
 
 /**
+ * Build data-driven fallback response when LLM is unavailable
+ * Uses stored session data (summary, evidence, target) to provide helpful context
+ */
+function buildFallbackResponse(session: Session, errorMessage: string): string {
+    const lines: string[] = [];
+
+    // Friendly header explaining why LLM is unavailable
+    if (errorMessage.includes('GEMINI_API_KEY')) {
+        lines.push('⚠️ **LLM agent mode is currently unavailable** (GEMINI_API_KEY not configured).');
+    } else {
+        lines.push('⚠️ **LLM agent mode temporarily unavailable** (service error).');
+    }
+
+    lines.push('');
+
+    // Provide data-driven context from stored session
+    if (session.target) {
+        lines.push(`Based on the latest diagnostic run for **${session.target}**, here's what I found:`);
+        lines.push('');
+    }
+
+    if (session.lastSummary) {
+        const { whatChecked, whatFound, nextSteps } = session.lastSummary;
+
+        if (whatChecked && whatChecked.length > 0) {
+            lines.push('**What was checked:**');
+            whatChecked.forEach(item => lines.push(`- ${item}`));
+            lines.push('');
+        }
+
+        if (whatFound && whatFound.length > 0) {
+            lines.push('**Key findings:**');
+            whatFound.forEach(item => lines.push(`- ${item}`));
+            lines.push('');
+        }
+
+        if (nextSteps && nextSteps.length > 0) {
+            lines.push('**Suggested next steps:**');
+            nextSteps.forEach(item => lines.push(`- ${item}`));
+            lines.push('');
+        }
+    } else if (session.evidence.length > 0) {
+        // Fallback: show evidence count if no summary available
+        lines.push(`I have ${session.evidence.length} evidence item(s) from the diagnostic run.`);
+        lines.push('');
+    } else {
+        lines.push('No diagnostic data is currently available. Try running a new diagnostic first.');
+        lines.push('');
+    }
+
+    // Helpful note about enabling full agent mode
+    if (errorMessage.includes('GEMINI_API_KEY')) {
+        lines.push('💡 To enable full conversational agent mode, configure `GEMINI_API_KEY` in the worker environment.');
+    }
+
+    return lines.join('\n');
+}
+
+
+/**
  * Run a single agent turn (JSON mode)
  */
 export async function runAgentTurn(params: AgentTurnParams): Promise<AgentTurnResult> {
@@ -439,12 +499,30 @@ export async function runAgentTurnStreaming(
                 logger
             });
         } catch (error) {
+            // LLM failed (missing key, API error, timeout)
+            // Generate data-driven fallback response using stored session data
+            logger.warn('LLM call failed, generating fallback response', { error: String(error) });
+
+            const fallbackResponse = buildFallbackResponse(session, String(error));
+
+            // Emit as assistant message (not bare error)
             await writer.write(
                 SSEEncoder.encode({
-                    type: 'error',
-                    data: { message: String(error), code: 'LLM_ERROR' },
+                    type: 'assistant.delta',
+                    data: { text: fallbackResponse },
                 })
             );
+
+            // Save to conversation history
+            session.conversationHistory.push({
+                role: 'assistant',
+                content: fallbackResponse,
+                timestamp: new Date().toISOString(),
+            });
+
+            session.updatedAt = new Date().toISOString();
+            await storage.saveSession(sessionId, session);
+
             await writer.close();
             return;
         }

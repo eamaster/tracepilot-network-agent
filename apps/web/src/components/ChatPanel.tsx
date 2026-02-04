@@ -910,7 +910,18 @@ export function ChatPanel() {
                         }
                     });
                 } else if (event.type === 'error') {
+                    // Set error state
                     dispatch({ type: 'SET_ERROR', error: event.data.message });
+
+                    // Also add as streaming message for visibility
+                    dispatch({
+                        type: 'ADD_STREAMING_MSG',
+                        msg: {
+                            role: 'assistant',
+                            content: `⚠️ ${event.data.message}`,
+                            timestamp: new Date().toISOString()
+                        }
+                    });
                 }
             }
         } catch (err) {
@@ -960,7 +971,13 @@ export function ChatPanel() {
                     });
                     return; // Stop processing this turn
                 } else if (event.type === 'error') {
+                    // Set error state (for error box display)
                     dispatch({ type: 'SET_ERROR', error: event.data.message });
+
+                    // ALSO append error as assistant message to prevent silent failure
+                    const errorText = `⚠️ ${event.data.message}`;
+                    assistantResponse += errorText;
+                    dispatch({ type: 'SET_DRAFT_ASSISTANT', text: assistantResponse });
                 }
             }
 
