@@ -814,6 +814,21 @@ async function handleDeepConfirm(
                     continue;
                 }
 
+                // CHECK FOR REQUIRED SECRETS (data-driven from tool metadata)
+                if (toolDef.requiresSecret) {
+                    const secretKey = toolDef.requiresSecret;
+                    if (!env[secretKey as keyof Env]) {
+                        logger.warn(`Tool ${toolName} requires secret ${secretKey} which is not configured`, {
+                            runId: confirmRequest.runId
+                        });
+                        skippedTools.push({
+                            tool: toolName,
+                            reason: `Secret ${secretKey} not configured`
+                        });
+                        continue; // Skip this tool entirely
+                    }
+                }
+
                 // Check if tool has async adapter
                 const asyncAdapter = toolRegistry.getAsyncAdapter(toolName);
 
@@ -1018,7 +1033,7 @@ async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, e
 
 /**
  * Check async job status using ToolRegistry adapters (no tool-specific branching)
- * Max 20 attempts OR 5 minutes, whichever comes first
+ * Uses elapsed-time based timeout derived from tool metadata
  */
 async function checkAsyncJobStatus(
     toolName: string,
@@ -1030,9 +1045,17 @@ async function checkAsyncJobStatus(
     const now = new Date();
     const elapsed = now.getTime() - new Date(job.startedAt).getTime();
 
-    // Timeout check (5 minutes or 20 attempts)
-    if (elapsed > 5 * 60 * 1000 || job.attempts >= 20) {
-        logger.warn('Async job timed out', { toolName, attempts: job.attempts, elapsed });
+    // Get tool metadata for timeout calculation
+    const toolDef = toolRegistry.getDefinition(toolName);
+    const estimatedDurationSec = toolDef?.estimatedDuration || 30; // Default 30s
+    const timeoutMs = Math.max(
+        5 * 60 * 1000, // Minimum 5 minutes
+        estimatedDurationSec * 1000 * 3 // 3x buffer over estimated duration
+    );
+
+    // Timeout check (elapsed-time based, not attempt-based)
+    if (elapsed > timeoutMs) {
+        logger.warn('Async job timed out', { toolName, attempts: job.attempts, elapsed, timeoutMs });
         return {
             job: {
                 ...job,

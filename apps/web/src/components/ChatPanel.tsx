@@ -100,6 +100,7 @@ type Action =
     | { type: 'SET_REPLY_TO'; replyTo: { id: string; timestamp: string; excerpt: string } | null }
     | { type: 'HYDRATE_BASIC'; data: { sessionId: string; currentRunId: string | null; currentTarget: string | null; phase: Phase; conversationHistory: ChatItem[] } }
     | { type: 'HYDRATE_FROM_RUN'; run: { runId: string; target: string; evidence: any[]; summary: any } }
+    | { type: 'MERGE_RUN_SNAPSHOT'; evidence: any[]; summary?: any }
     | { type: 'RESET_WITH_SESSION'; sessionId: string }
     | { type: 'RESET' };
 
@@ -380,6 +381,36 @@ function reducer(state: State, action: Action): State {
                 },
                 streamingEvidence: action.run.evidence,
             };
+        case 'MERGE_RUN_SNAPSHOT': {
+            // Data-driven evidence merge for deep polling
+            // Dedupe by evidence.id, preserving existing evidence first
+            if (!state.result) {
+                return state; // No result to merge into
+            }
+
+            const existingMap = new Map(
+                state.result.evidence.map(e => [e.id, e])
+            );
+
+            // Merge new evidence without duplicating
+            action.evidence.forEach(newEv => {
+                if (!existingMap.has(newEv.id)) {
+                    existingMap.set(newEv.id, newEv);
+                }
+            });
+
+            const mergedEvidence = Array.from(existingMap.values());
+
+            return {
+                ...state,
+                result: {
+                    ...state.result,
+                    evidence: mergedEvidence,
+                    summary: action.summary || state.result.summary
+                },
+                streamingEvidence: mergedEvidence
+            };
+        }
         case 'RESET_WITH_SESSION':
             return {
                 ...createInitialState(),
@@ -733,6 +764,15 @@ export function ChatPanel() {
                 if (!run) {
                     stopDeepPolling();
                     return;
+                }
+
+                // MERGE EVIDENCE FROM RUN (data-driven, no hardcoding)
+                if (run.evidence && run.evidence.length > 0) {
+                    dispatch({
+                        type: 'MERGE_RUN_SNAPSHOT',
+                        evidence: run.evidence,
+                        summary: run.summary
+                    });
                 }
 
                 const refTools = activeDeepToolsRef.current;
