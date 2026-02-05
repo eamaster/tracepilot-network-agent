@@ -900,6 +900,9 @@ async function handleDeepConfirm(
                         timeoutPromise
                     ]) as any;
 
+                    // Ensure asyncJobs exists (TypeScript null guard)
+                    if (!run.asyncJobs) run.asyncJobs = {};
+
                     run.asyncJobs[toolName] = {
                         tool: toolName,
                         status: 'pending',
@@ -908,20 +911,24 @@ async function handleDeepConfirm(
                         lastChecked: new Date().toISOString(),
                         job: jobInfo,
                         input: validInput,
-                        target: run.target,
+                        target: run.target || '', // Add fallback for target
                     };
 
                     logger.info(`Async job started: ${toolName}`, { runId: confirmRequest.runId });
                 } catch (error) {
                     // Start failed - create failed job entry with error
                     logger.error(`Failed to start async job: ${toolName}`, { error: String(error) });
+
+                    // Ensure asyncJobs exists (TypeScript null guard)
+                    if (!run.asyncJobs) run.asyncJobs = {};
+
                     run.asyncJobs[toolName] = {
                         tool: toolName,
                         attempts: 0,
                         lastChecked: new Date().toISOString(),
                         status: 'failed',
                         error: String(error),
-                        target: run.target,
+                        target: run.target || '', // Add fallback for target
                     } as any;
                 }
             });
