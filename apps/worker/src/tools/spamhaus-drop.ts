@@ -16,7 +16,7 @@ import {
  * Fair-use: Fetch dataset max once per hour, cache locally
  */
 
-const SpamhausDROPToolInputSchema = z.object({
+export const SpamhausDROPToolInputSchema = z.object({
     target: z.string().refine(isValidIP, {
         message: "Spamhaus DROP requires an IP address"
     }),

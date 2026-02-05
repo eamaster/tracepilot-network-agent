@@ -20,7 +20,7 @@ import { ripeAtlasTool, startAtlasMeasurement, checkAtlasStatus } from './tools/
 import { ripestatTool } from './tools/ripestat.js';
 import { rdapTool } from './tools/rdap.js';
 import { tcpProbeTool } from './tools/tcp-probe.js';
-import { spamhausDropTool } from './tools/spamhaus-drop.js';
+import { spamhausDropTool, SpamhausDROPToolInputSchema } from './tools/spamhaus-drop.js';
 import { urlhausTool } from './tools/urlhaus.js';
 import { ctSearchTool } from './tools/ct-search.js';
 import { peeringdbTool } from './tools/peeringdb.js';
@@ -200,7 +200,7 @@ export default {
                 name: 'spamhaus_drop',
                 description: 'Spamhaus DROP list reputation check',
                 category: 'deep',
-                inputSchema: z.object({ target: z.string() }),
+                inputSchema: SpamhausDROPToolInputSchema, // Imported strict schema
             },
             spamhausDropTool
         );
@@ -764,9 +764,22 @@ async function handleDeepConfirm(
         run.asyncJobs = run.asyncJobs || {};
 
         const whatChecked: string[] = [];
-        const immediateToolsExecuted: string[] = [];
         const skippedTools: Array<{ tool: string; reason: string }> = [];
         const asyncStarts: Array<{ toolName: string; validInput: any; adapter: any }> = [];
+
+        // UNIFIED STATUS REPORTING: Initialize asyncJobs for ALL selected tools
+        // This makes run.asyncJobs the authoritative status map for frontend
+        for (const toolName of confirmRequest.tools) {
+            run.asyncJobs[toolName] = {
+                tool: toolName,
+                status: 'pending',
+                attempts: 0,
+                startedAt: new Date().toISOString(),
+                lastChecked: new Date().toISOString(),
+                target: run.target || '',
+                input: undefined,
+            };
+        }
 
         // Process each tool using ToolRegistry (no hardcoded lists)
         for (const toolName of confirmRequest.tools) {
@@ -822,6 +835,24 @@ async function handleDeepConfirm(
                         logger.warn(`Tool ${toolName} requires secret ${secretKey} which is not configured`, {
                             runId: confirmRequest.runId
                         });
+
+                        // Update asyncJobs status to skipped
+                        (run.asyncJobs[toolName] as any).status = 'skipped';
+                        (run.asyncJobs[toolName] as any).skipReason = `Secret ${secretKey} not configured`;
+
+                        // Create low-confidence evidence
+                        const skipEvidence: EvidenceCard = {
+                            id: `${toolName}-skipped-${Date.now()}`,
+                            type: 'reputation',
+                            title: `${toolName} Skipped`,
+                            sources: [],
+                            timestamp: new Date().toISOString(),
+                            payload: { reason: `Missing secret: ${toolDef.requiresSecret}` },
+                            confidence: 'low',
+                            notes: `This check requires ${toolDef.requiresSecret} configuration`
+                        };
+                        run.evidence.push(skipEvidence);
+
                         skippedTools.push({
                             tool: toolName,
                             reason: `Secret ${secretKey} not configured`
@@ -847,9 +878,16 @@ async function handleDeepConfirm(
                     const result = await executeStep(toolName, validInput, context, toolRegistry, env, logger, run.evidence, whatChecked);
 
                     if (result.success) {
-                        immediateToolsExecuted.push(toolName);
-                        logger.info(`Immediate deep tool executed: ${toolName}`, { runId: confirmRequest.runId });
+                        // Update asyncJobs status to completed
+                        run.asyncJobs[toolName].status = 'completed';
+                        run.asyncJobs[toolName].input = validInput;
+                        logger.info(`Immediate deep tool completed: ${toolName}`, { runId: confirmRequest.runId });
                     } else {
+                        // Update asyncJobs status to failed
+                        run.asyncJobs[toolName].status = 'failed';
+                        (run.asyncJobs[toolName] as any).error = result.error || 'Tool execution failed';
+                        run.asyncJobs[toolName].input = validInput;
+
                         // CREATE LOW-CONFIDENCE EVIDENCE FOR FAILED IMMEDIATE TOOLS
                         const failureEvidence: EvidenceCard = {
                             id: `${toolName}-failed-${Date.now()}`,
@@ -937,15 +975,12 @@ async function handleDeepConfirm(
             await Promise.allSettled(startPromises);
         }
 
-        // Recompute summary using evidence-driven approach if immediate tools executed
-        if (immediateToolsExecuted.length > 0) {
-            run.summary = deriveSummaryFromEvidence(run.evidence);
-            logger.info('Summary recomputed after immediate deep tools', {
-                runId: confirmRequest.runId,
-                toolsExecuted: immediateToolsExecuted,
-                evidenceCount: run.evidence.length,
-            });
-        }
+        // Recompute summary using evidence-driven approach
+        run.summary = deriveSummaryFromEvidence(run.evidence);
+        logger.info('Summary recomputed after deep confirm', {
+            runId: confirmRequest.runId,
+            evidenceCount: run.evidence.length,
+        });
 
         run.updatedAt = new Date().toISOString();
         await storage.saveRun(confirmRequest.runId, run);
@@ -986,15 +1021,19 @@ async function handleDeepConfirm(
         logger.info('Deep tools processed', {
             runId: confirmRequest.runId,
             asyncJobs: Object.keys(run.asyncJobs),
-            immediateTools: immediateToolsExecuted,
             skippedTools: skippedTools.map(s => s.tool),
         });
+
+        // Generate progress map from asyncJobs (single source of truth)
+        const progress: Record<string, string> = {};
+        for (const [toolName, job] of Object.entries(run.asyncJobs)) {
+            progress[toolName] = job.status;
+        }
 
         return new Response(
             JSON.stringify({
                 success: true,
-                immediateToolsExecuted,
-                asyncJobs: Object.keys(run.asyncJobs),
+                progress, // Derived from asyncJobs statuses
                 skippedTools,
             }),
             {
