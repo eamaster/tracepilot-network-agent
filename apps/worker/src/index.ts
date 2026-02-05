@@ -5,7 +5,7 @@ import { rateLimitMiddleware } from './middleware/rate-limit.js';
 import { Logger, generateRequestId } from './middleware/logging.js';
 import { KVStorage } from './storage/kv-storage.js';
 import { ToolRegistry } from './tools/registry.js';
-import { ChatRequestSchema } from '@tracepilot/shared';
+import { ChatRequestSchema, type EvidenceCard } from '@tracepilot/shared';
 import { z } from 'zod';
 import { validateTarget } from './security/ssrf.js';
 
@@ -766,6 +766,7 @@ async function handleDeepConfirm(
         const whatChecked: string[] = [];
         const immediateToolsExecuted: string[] = [];
         const skippedTools: Array<{ tool: string; reason: string }> = [];
+        const asyncStarts: Array<{ toolName: string; validInput: any; adapter: any }> = [];
 
         // Process each tool using ToolRegistry (no hardcoded lists)
         for (const toolName of confirmRequest.tools) {
@@ -833,20 +834,14 @@ async function handleDeepConfirm(
                 const asyncAdapter = toolRegistry.getAsyncAdapter(toolName);
 
                 if (asyncAdapter) {
-                    // Start async job
-                    logger.info(`Starting async job for ${toolName}`, { runId: confirmRequest.runId });
-                    const jobInfo = await asyncAdapter.start(validInput, env, logger);
+                    // Start async job (will be awaited concurrently below)
+                    logger.info(`Queueing async job for ${toolName}`, { runId: confirmRequest.runId });
 
-                    run.asyncJobs[toolName] = {
-                        tool: toolName,
-                        status: 'pending',
-                        attempts: 0,
-                        startedAt: new Date().toISOString(),
-                        lastChecked: new Date().toISOString(),
-                        job: jobInfo,
-                        input: validInput,
-                        target: run.target,
-                    };
+                    asyncStarts.push({
+                        toolName,
+                        validInput,
+                        adapter: asyncAdapter
+                    });
                 } else {
                     // Execute immediately
                     const result = await executeStep(toolName, validInput, context, toolRegistry, env, logger, run.evidence, whatChecked);
@@ -855,6 +850,18 @@ async function handleDeepConfirm(
                         immediateToolsExecuted.push(toolName);
                         logger.info(`Immediate deep tool executed: ${toolName}`, { runId: confirmRequest.runId });
                     } else {
+                        // CREATE LOW-CONFIDENCE EVIDENCE FOR FAILED IMMEDIATE TOOLS
+                        const failureEvidence: EvidenceCard = {
+                            id: `${toolName}-failed-${Date.now()}`,
+                            type: 'reputation', // Generic fallback type
+                            title: `${toolName} Check Failed`,
+                            sources: [],
+                            timestamp: new Date().toISOString(),
+                            payload: { error: result.error || 'Tool execution failed' },
+                            confidence: 'low',
+                            notes: result.error || 'This check could not be completed'
+                        };
+                        run.evidence.push(failureEvidence);
                         logger.warn(`Immediate deep tool failed: ${toolName}`, { error: result.error });
                     }
                 }
@@ -873,6 +880,54 @@ async function handleDeepConfirm(
                     };
                 }
             }
+        }
+
+        // START ALL ASYNC JOBS CONCURRENTLY (non-blocking pattern)
+        if (asyncStarts.length > 0) {
+            logger.info(`Starting ${asyncStarts.length} async jobs concurrently`, { runId: confirmRequest.runId });
+
+            // Start all jobs with individual timeouts to prevent one slow job from blocking others
+            const startPromises = asyncStarts.map(async ({ toolName, validInput, adapter }) => {
+                try {
+                    // Add upstream timeout to prevent hanging (15s max per start call)
+                    const startTimeout = 15000;
+                    const timeoutPromise = new Promise((_, reject) =>
+                        setTimeout(() => reject(new Error('Start timeout')), startTimeout)
+                    );
+
+                    const jobInfo = await Promise.race([
+                        adapter.start(validInput, env, logger),
+                        timeoutPromise
+                    ]) as any;
+
+                    run.asyncJobs[toolName] = {
+                        tool: toolName,
+                        status: 'pending',
+                        attempts: 0,
+                        startedAt: new Date().toISOString(),
+                        lastChecked: new Date().toISOString(),
+                        job: jobInfo,
+                        input: validInput,
+                        target: run.target,
+                    };
+
+                    logger.info(`Async job started: ${toolName}`, { runId: confirmRequest.runId });
+                } catch (error) {
+                    // Start failed - create failed job entry with error
+                    logger.error(`Failed to start async job: ${toolName}`, { error: String(error) });
+                    run.asyncJobs[toolName] = {
+                        tool: toolName,
+                        attempts: 0,
+                        lastChecked: new Date().toISOString(),
+                        status: 'failed',
+                        error: String(error),
+                        target: run.target,
+                    } as any;
+                }
+            });
+
+            // Wait for all starts to complete with timeout protection
+            await Promise.allSettled(startPromises);
         }
 
         // Recompute summary using evidence-driven approach if immediate tools executed
@@ -1047,15 +1102,19 @@ async function checkAsyncJobStatus(
 
     // Get tool metadata for timeout calculation
     const toolDef = toolRegistry.getDefinition(toolName);
-    const estimatedDurationSec = toolDef?.estimatedDuration || 30; // Default 30s
-    const timeoutMs = Math.max(
-        5 * 60 * 1000, // Minimum 5 minutes
-        estimatedDurationSec * 1000 * 3 // 3x buffer over estimated duration
-    );
+    // estimatedDuration is in MILLISECONDS per schema spec (packages/shared/src/schemas/tool.ts:L50)
+    const estimatedMs = toolDef?.estimatedDuration ?? 30000; // Default 30s
+    const timeoutMs = estimatedMs * 2; // 2x buffer factor
 
     // Timeout check (elapsed-time based, not attempt-based)
     if (elapsed > timeoutMs) {
-        logger.warn('Async job timed out', { toolName, attempts: job.attempts, elapsed, timeoutMs });
+        logger.warn('Async job timed out', {
+            toolName,
+            attempts: job.attempts,
+            elapsed,
+            estimatedMs,
+            timeoutMs
+        });
         return {
             job: {
                 ...job,

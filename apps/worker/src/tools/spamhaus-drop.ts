@@ -17,7 +17,9 @@ import {
  */
 
 const SpamhausDROPToolInputSchema = z.object({
-    target: z.string(), // IP address
+    target: z.string().refine(isValidIP, {
+        message: "Spamhaus DROP requires an IP address"
+    }),
     options: z.object({}).optional(),
 });
 

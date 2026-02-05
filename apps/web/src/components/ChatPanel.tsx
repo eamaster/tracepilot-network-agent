@@ -716,42 +716,27 @@ export function ChatPanel() {
         const poll = async () => {
             const elapsedTime = Date.now() - startTime;
 
-            // Timeout check
+            // Polling budget check (don't force terminal statuses - worker is source of truth)
             if (elapsedTime > maxDuration) {
-                const refTools = activeDeepToolsRef.current;
-                const currentTools = (refTools && refTools.length > 0) ? refTools : confirmedTools;
-
-                const finalProgress = { ...lastProgress };
-                currentTools.forEach(tool => {
-                    if (!isTerminalStatus(finalProgress[tool] || 'queued')) {
-                        finalProgress[tool] = 'timed_out';
-                    }
-                });
-
-                dispatch({
-                    type: 'UPDATE_CONFIRMATION_STATUS',
-                    confirmationId,
-                    status: 'confirmed',
-                    progress: finalProgress
-                });
-
-                // Generate summary for partial results
+                console.warn(`Deep polling exceeded ${maxDuration}ms budget. Pausing polling - jobs may still be running on worker.`);
+                
+                // Generate summary with current progress (don't mutate statuses)
                 try {
                     const run = await getRun(runId);
                     if (run) {
-                        const confirmItem = { progress: finalProgress } as ChatConfirmation;
+                        const confirmItem = { progress: lastProgress } as ChatConfirmation;
                         const summary = generateDeepSummary(run, confirmItem);
                         dispatch({
                             type: 'ADD_TO_HISTORY',
                             msg: {
                                 role: 'assistant',
-                                content: summary,
+                                content: summary + '\n\n⏸️ *Polling paused after 5 minutes. Some jobs may still be running on the server. You can resume polling or check back later.*',
                                 timestamp: new Date().toISOString()
                             }
                         });
                     }
                 } catch (e) {
-                    console.error('Summary generation failed on timeout:', e);
+                    console.error('Summary generation failed on polling pause:', e);
                 }
 
                 dispatch({ type: 'FINISH_DEEP_DIAGNOSTICS' });
