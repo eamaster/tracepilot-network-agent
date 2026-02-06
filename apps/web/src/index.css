@@ -1812,7 +1812,35 @@ body {
   transition: opacity 0.2s;
 }
 
+
 .reply-indicator.clickable:hover {
   opacity: 0.8;
   text-decoration: underline;
+}
+
+/* Jump to Latest Button */
+.jump-to-latest {
+  position: absolute;
+  bottom: 80px; /* Above composer */
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.5rem 1rem;
+  background: var(--primary);
+  color: white;
+  border: none;
+  border-radius: 20px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  z-index: 10;
+  animation: fadeIn 0.3s ease-out;
+  transition: all 0.2s ease;
+  opacity: 0.9;
+}
+
+.jump-to-latest:hover {
+  transform: translateX(-50%) translateY(-2px);
+  opacity: 1;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
 }

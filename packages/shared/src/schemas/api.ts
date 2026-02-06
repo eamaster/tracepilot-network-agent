@@ -152,7 +152,7 @@ export const RunSchema = z.object({
                 tool: z.string(),
                 attempts: z.number().default(0),
                 lastChecked: z.string().datetime(),
-                status: z.enum(['pending', 'in_progress', 'completed', 'timed_out', 'failed']),
+                status: z.enum(['pending', 'in_progress', 'completed', 'timed_out', 'failed', 'skipped']),
                 startedAt: z.string().datetime(),
                 // Generic job identifier (returned by adapter.start)
                 job: z.any().optional(),
@@ -162,6 +162,17 @@ export const RunSchema = z.object({
                 host: z.string().optional(), // For SSL Labs
                 measurementId: z.string().optional(), // For RIPE Atlas
                 target: z.string(),
+            })
+        )
+        .optional(),
+    // Log events for deep diagnostics tracking
+    logEvents: z
+        .array(
+            z.object({
+                timestamp: z.string(),
+                toolName: z.string().optional(),
+                status: z.string(),
+                message: z.string(),
             })
         )
         .optional(),

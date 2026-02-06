@@ -59,7 +59,7 @@ export async function ripestatTool(input: ToolInput, env: Env, logger: Logger): 
                 headers: {
                     'Accept': 'application/json',
                 },
-                signal: AbortSignal.timeout(10000), // 10s timeout
+                signal: AbortSignal.timeout(18000), // 18s timeout (increased from 10s)
             });
 
             if (!response.ok) {
@@ -136,7 +136,23 @@ export async function ripestatTool(input: ToolInput, env: Env, logger: Logger): 
                 metadata: { duration: Date.now() - startTime, cached: false },
             };
         } catch (error) {
-            logger.error('RIPEstat tool error', { resource, error: String(error) });
+            // v6: Timeout should NOT be hard failure - return low-confidence evidence instead
+            const errorStr = String(error);
+            const isTimeout = error instanceof Error &&
+                (error.name === 'AbortError' || error.name === 'TimeoutError' ||
+                    errorStr.includes('timeout') || errorStr.includes('abort'));
+
+            if (isTimeout) {
+                logger.warn('RIPEstat timed out, returning low-confidence evidence', { resource, error: errorStr });
+                return {
+                    success: true, // v6: SUCCESS with low-confidence, not failure
+                    requiresConfirmation: false,
+                    evidence: createPartialEvidence(resource, 'RIPEstat timed out (transient)'),
+                    metadata: { duration: Date.now() - startTime, cached: false },
+                };
+            }
+
+            logger.error('RIPEstat tool error', { resource, error: errorStr });
 
             return {
                 success: false,

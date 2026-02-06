@@ -43,8 +43,9 @@ export const sslLabsTool: ToolHandler = async (input, _env, logger) => {
 /**
  * Start SSL Labs analysis
  * Returns host (used as job identifier)
+ * Per v6: does NOT throw on transient errors - returns job placeholder for retry
  */
-export async function startSSLLabsJob(host: string, _env: Env, logger: Logger): Promise<{ host: string }> {
+export async function startSSLLabsJob(host: string, _env: Env, logger: Logger): Promise<{ host: string; transientFailed?: boolean }> {
     const apiUrl = `https://api.ssllabs.com/api/v3/analyze?host=${encodeURIComponent(host)}&startNew=on&all=done`;
 
     try {
@@ -52,12 +53,17 @@ export async function startSSLLabsJob(host: string, _env: Env, logger: Logger): 
             headers: { 'User-Agent': 'TracePilot/1.0' },
         }, 15000); // 15s timeout
 
-        // Check for transient HTTP errors
+        // Check for transient HTTP errors - do NOT throw, return placeholder for retry
         if (isTransientStatus(response.status)) {
-            throw new Error(`SSL Labs temporarily unavailable (HTTP ${response.status})`);
+            logger.warn('SSL Labs start hit transient error, returning placeholder for retry', {
+                host,
+                status: response.status
+            });
+            return { host, transientFailed: true }; // Let polling retry
         }
 
         if (!response.ok) {
+            // Non-transient error (e.g., 400, 401, 403) - this is a hard failure
             throw new Error(`SSL Labs API error: ${response.status}`);
         }
 
@@ -66,6 +72,16 @@ export async function startSSLLabsJob(host: string, _env: Env, logger: Logger): 
 
         return { host }; // Return host, not fabricated jobId
     } catch (error) {
+        // Check if this is a transient error (timeout/network)
+        if (isTransientError(error)) {
+            logger.warn('SSL Labs start hit transient error, returning placeholder for retry', {
+                host,
+                error: String(error)
+            });
+            return { host, transientFailed: true }; // Let polling retry
+        }
+
+        // Non-transient error - still throw
         logger.error('Failed to start SSL Labs job', { host, error: String(error) });
         throw error;
     }

@@ -55,18 +55,56 @@ export const ripeAtlasTool: ToolHandler = async (input, env, logger) => {
  * 
  * CRITICAL: probes MUST be at top level, NOT inside definitions
  * See: https://atlas.ripe.net/docs/apis/rest-api-manual/
+ * 
+ * Per v6:
+ * - Checks credits preflight first
+ * - Does NOT throw on transient errors - returns transientFailed flag
  */
 export async function startAtlasMeasurement(
     target: string,
     region: string,
     env: Env,
     logger: Logger
-): Promise<{ measurementId: string }> {
+): Promise<{ measurementId?: string; transientFailed?: boolean; skipReason?: string; creditsInfo?: { current: number; estimated: number } }> {
     if (!env.RIPE_ATLAS_KEY) {
         throw new Error('RIPE_ATLAS_KEY not configured');
     }
 
     const preset = REGION_PRESETS[region as keyof typeof REGION_PRESETS] || REGION_PRESETS['global-lite'];
+
+    // Credits preflight check
+    try {
+        const creditsUrl = 'https://atlas.ripe.net/api/v2/credits/';
+        const creditsResponse = await boundedFetch(creditsUrl, {
+            headers: {
+                'Authorization': `Key ${env.RIPE_ATLAS_KEY}`,
+            },
+        }, 10000); // 10s timeout
+
+        if (creditsResponse.ok) {
+            const creditsData = await creditsResponse.json() as any;
+            const currentCredits = creditsData.current_balance ?? creditsData.current ?? 0;
+            const estimatedCost = preset.cost;
+
+            logger.info('RIPE Atlas credits check', { currentCredits, estimatedCost });
+
+            // If credits are negative or insufficient, skip with explanation
+            if (currentCredits < 0 || currentCredits < estimatedCost) {
+                const skipReason = currentCredits < 0
+                    ? `RIPE Atlas account has negative credits (${currentCredits}). Please add credits or host a probe.`
+                    : `Insufficient RIPE Atlas credits (${currentCredits} < ${estimatedCost} needed). Reduce probe count or add credits.`;
+
+                logger.warn('RIPE Atlas skipped due to insufficient credits', { currentCredits, estimatedCost });
+                return {
+                    skipReason,
+                    creditsInfo: { current: currentCredits, estimated: estimatedCost }
+                };
+            }
+        }
+        // If credits check fails, proceed anyway (non-blocking preflight)
+    } catch (creditError) {
+        logger.warn('RIPE Atlas credits check failed, proceeding anyway', { error: String(creditError) });
+    }
 
     const apiUrl = 'https://atlas.ripe.net/api/v2/measurements/';
 
@@ -98,18 +136,32 @@ export async function startAtlasMeasurement(
             body: JSON.stringify(body),
         }, 15000); // 15s timeout
 
+        // Handle transient errors - do NOT throw, return transientFailed for retry
+        if (isTransientStatus(response.status)) {
+            logger.warn('RIPE Atlas start hit transient error, returning for retry', {
+                target,
+                status: response.status
+            });
+            return { transientFailed: true };
+        }
+
         if (!response.ok) {
             // Extract error details from response JSON
             let errorDetail = `HTTP ${response.status}`;
             try {
-                const errorData = await response.json() as any;
-                errorDetail = errorData.error?.message ||
-                    errorData.detail ||
-                    errorData.message ||
-                    JSON.stringify(errorData.errors) ||
-                    errorDetail;
+                const errorText = await response.text();
+                try {
+                    const errorData = JSON.parse(errorText);
+                    errorDetail = errorData.error?.message ||
+                        errorData.detail ||
+                        errorData.message ||
+                        (errorData.errors ? JSON.stringify(errorData.errors).slice(0, 200) : null) ||
+                        errorDetail;
+                } catch {
+                    errorDetail = errorText.slice(0, 200) || errorDetail;
+                }
             } catch {
-                // Ignore JSON parse errors
+                // Ignore read errors
             }
             throw new Error(`RIPE Atlas API error: ${errorDetail}`);
         }
@@ -121,6 +173,16 @@ export async function startAtlasMeasurement(
 
         return { measurementId }; // Return actual measurement ID
     } catch (error) {
+        // Handle transient errors (timeout/network) - do NOT throw
+        if (isTransientError(error)) {
+            logger.warn('RIPE Atlas start hit transient error, returning for retry', {
+                target,
+                error: String(error)
+            });
+            return { transientFailed: true };
+        }
+
+        // Non-transient error - still throw
         logger.error('Failed to start RIPE Atlas measurement', { target, error: String(error) });
         throw error;
     }

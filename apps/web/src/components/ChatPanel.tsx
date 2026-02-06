@@ -436,15 +436,48 @@ export function ChatPanel() {
     const [deepToolsLoading, setDeepToolsLoading] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
     const conversationEndRef = useRef<HTMLDivElement>(null);
+    const conversationContainerRef = useRef<HTMLDivElement>(null);
+
+    // v6: Autoscroll lock state - only scroll when user is near bottom
+    const [isNearBottom, setIsNearBottom] = useState(true);
+    const prevConversationLength = useRef(conversationHistory.length);
 
     // Refs for deep diagnostics polling
     const deepPollingTimerRef = useRef<number | null>(null);
     const activeDeepToolsRef = useRef<string[]>([]);
 
-    // Auto-scroll conversation
-    useEffect(() => {
+    // v6: Handle scroll events to detect if user has scrolled up
+    const handleScroll = () => {
+        const container = conversationContainerRef.current;
+        if (container) {
+            const { scrollTop, scrollHeight, clientHeight } = container;
+            // User is near bottom if within 100px of bottom
+            const nearBottom = scrollHeight - scrollTop - clientHeight < 100;
+            setIsNearBottom(nearBottom);
+        }
+    };
+
+    // v6: Jump to latest button handler
+    const jumpToLatest = () => {
         conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [conversationHistory, draftAssistant]);
+        setIsNearBottom(true);
+    };
+
+    // v6: Auto-scroll only when user is near bottom and new messages arrive
+    useEffect(() => {
+        const newLength = conversationHistory.length;
+        if (newLength > prevConversationLength.current && isNearBottom) {
+            conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }
+        prevConversationLength.current = newLength;
+    }, [conversationHistory.length, isNearBottom]);
+
+    // Also scroll on draftAssistant changes if near bottom
+    useEffect(() => {
+        if (draftAssistant && isNearBottom) {
+            conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }
+    }, [draftAssistant, isNearBottom]);
 
     // Fetch tools on mount
     useEffect(() => {
@@ -1596,7 +1629,11 @@ export function ChatPanel() {
 
                     {/* Unified Conversation Thread & Composer */}
                     <div className="conversation-container">
-                        <div className="chat-transcript">
+                        <div
+                            className="chat-transcript"
+                            ref={conversationContainerRef}
+                            onScroll={handleScroll}
+                        >
                             {conversationHistory.length === 0 && phase === 'idle' && (
                                 <div className="empty-message">Enter a target above to start diagnostics.</div>
                             )}
@@ -1707,8 +1744,20 @@ export function ChatPanel() {
 
 
 
+
+
                             <div ref={conversationEndRef} />
                         </div>
+
+                        {/* v6: Jump to Latest button - shown when user scrolls up */}
+                        {!isNearBottom && (
+                            <button
+                                className="jump-to-latest"
+                                onClick={jumpToLatest}
+                            >
+                                ↓ Jump to Latest
+                            </button>
+                        )}
 
                         {/* Reply Chip - shown when replying */}
                         {

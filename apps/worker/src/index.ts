@@ -41,7 +41,7 @@ import { SSEEncoder, createSSEStream } from './utils/sse.js';
  */
 
 export default {
-    async fetch(request: Request, env: Env): Promise<Response> {
+    async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
         // Validate environment
         try {
             validateEnv(env);
@@ -265,7 +265,7 @@ export default {
 
                 response = await handleChat(request, env, logger, toolRegistry, storage);
             } else if (path === '/api/deep/confirm' && request.method === 'POST') {
-                response = await handleDeepConfirm(request, env, storage, logger, toolRegistry);
+                response = await handleDeepConfirm(request, env, storage, logger, toolRegistry, ctx);
             } else if (path === '/api/tools' && request.method === 'GET') {
                 response = await handleGetTools(toolRegistry);
             } else if (path.startsWith('/api/run/') && request.method === 'GET') {
@@ -584,15 +584,18 @@ async function handleAgentStreaming(
 /**
  * POST /api/deep/confirm
  * 
- * Creates asyncJobs for confirmed tools using run.target
- * Performs SSRF revalidation before starting jobs
+ * v6 Fast Confirm Pattern:
+ * 1. Initialize all selected tools in run.asyncJobs with status='pending' immediately
+ * 2. Return response quickly (before long tool work completes)
+ * 3. Use ctx.waitUntil() for background tool execution
  */
 async function handleDeepConfirm(
     request: Request,
     env: Env,
     storage: KVStorage,
     logger: Logger,
-    toolRegistry: ToolRegistry
+    toolRegistry: ToolRegistry,
+    ctx: ExecutionContext
 ): Promise<Response> {
     try {
         const body = await request.json() as any;
@@ -777,6 +780,17 @@ async function handleDeepConfirm(
 
         // UNIFIED STATUS REPORTING: Initialize asyncJobs for ALL selected tools
         // This makes run.asyncJobs the authoritative status map for frontend
+
+        // v6: Initialize logEvents array
+        if (!run.logEvents) run.logEvents = [];
+
+        // Emit deep confirm started event
+        run.logEvents.push({
+            timestamp: new Date().toISOString(),
+            status: 'started',
+            message: `Deep diagnostics started with ${confirmRequest.tools.length} tool(s): ${confirmRequest.tools.join(', ')}`
+        });
+
         for (const toolName of confirmRequest.tools) {
             run.asyncJobs[toolName] = {
                 tool: toolName,
@@ -787,6 +801,14 @@ async function handleDeepConfirm(
                 target: run.target || '',
                 input: undefined,
             };
+
+            // Emit tool pending event
+            run.logEvents.push({
+                timestamp: new Date().toISOString(),
+                toolName,
+                status: 'pending',
+                message: `${toolName} queued for execution`
+            });
         }
 
         // Process each tool using ToolRegistry (no hardcoded lists)
@@ -932,55 +954,59 @@ async function handleDeepConfirm(
         if (asyncStarts.length > 0) {
             logger.info(`Starting ${asyncStarts.length} async jobs concurrently`, { runId: confirmRequest.runId });
 
-            // Start all jobs with individual timeouts to prevent one slow job from blocking others
-            const startPromises = asyncStarts.map(async ({ toolName, validInput, adapter }) => {
-                try {
-                    // Add upstream timeout to prevent hanging (15s max per start call)
-                    const startTimeout = 15000;
-                    const timeoutPromise = new Promise((_, reject) =>
-                        setTimeout(() => reject(new Error('Start timeout')), startTimeout)
-                    );
+            // v6: Use ctx.waitUntil for background job execution - return response immediately
+            // Jobs will start in background after response is sent
+            const backgroundWork = async () => {
+                const startPromises = asyncStarts.map(async ({ toolName, validInput, adapter }) => {
+                    try {
+                        // Add upstream timeout to prevent hanging (15s max per start call)
+                        const startTimeout = 15000;
+                        const timeoutPromise = new Promise((_, reject) =>
+                            setTimeout(() => reject(new Error('Start timeout')), startTimeout)
+                        );
 
-                    const jobInfo = await Promise.race([
-                        adapter.start(validInput, env, logger),
-                        timeoutPromise
-                    ]) as any;
+                        const jobInfo = await Promise.race([
+                            adapter.start(validInput, env, logger),
+                            timeoutPromise
+                        ]) as any;
 
-                    // Ensure asyncJobs exists (TypeScript null guard)
-                    if (!run.asyncJobs) run.asyncJobs = {};
+                        // Update job with actual job info - status moves to in_progress
+                        const currentRun = await storage.getRun(confirmRequest.runId);
+                        if (currentRun && currentRun.asyncJobs && currentRun.asyncJobs[toolName]) {
+                            currentRun.asyncJobs[toolName] = {
+                                ...currentRun.asyncJobs[toolName],
+                                status: 'in_progress',
+                                job: jobInfo,
+                                lastChecked: new Date().toISOString(),
+                            };
+                            currentRun.updatedAt = new Date().toISOString();
+                            await storage.saveRun(confirmRequest.runId, currentRun);
+                            logger.info(`Async job started (background): ${toolName}`, { runId: confirmRequest.runId });
+                        }
+                    } catch (error) {
+                        // Start failed - update job status to failed
+                        logger.error(`Failed to start async job (background): ${toolName}`, { error: String(error) });
 
-                    run.asyncJobs[toolName] = {
-                        tool: toolName,
-                        status: 'pending',
-                        attempts: 0,
-                        startedAt: new Date().toISOString(),
-                        lastChecked: new Date().toISOString(),
-                        job: jobInfo,
-                        input: validInput,
-                        target: run.target || '', // Add fallback for target
-                    };
+                        const currentRun = await storage.getRun(confirmRequest.runId);
+                        if (currentRun && currentRun.asyncJobs) {
+                            currentRun.asyncJobs[toolName] = {
+                                ...currentRun.asyncJobs[toolName],
+                                status: 'failed',
+                                error: String(error),
+                                lastChecked: new Date().toISOString(),
+                            } as any;
+                            currentRun.updatedAt = new Date().toISOString();
+                            await storage.saveRun(confirmRequest.runId, currentRun);
+                        }
+                    }
+                });
 
-                    logger.info(`Async job started: ${toolName}`, { runId: confirmRequest.runId });
-                } catch (error) {
-                    // Start failed - create failed job entry with error
-                    logger.error(`Failed to start async job: ${toolName}`, { error: String(error) });
+                await Promise.allSettled(startPromises);
+                logger.info('All background job starts completed', { runId: confirmRequest.runId });
+            };
 
-                    // Ensure asyncJobs exists (TypeScript null guard)
-                    if (!run.asyncJobs) run.asyncJobs = {};
-
-                    run.asyncJobs[toolName] = {
-                        tool: toolName,
-                        attempts: 0,
-                        lastChecked: new Date().toISOString(),
-                        status: 'failed',
-                        error: String(error),
-                        target: run.target || '', // Add fallback for target
-                    } as any;
-                }
-            });
-
-            // Wait for all starts to complete with timeout protection
-            await Promise.allSettled(startPromises);
+            // Use ctx.waitUntil for background execution
+            ctx.waitUntil(backgroundWork());
         }
 
         // Recompute summary using evidence-driven approach
@@ -1120,30 +1146,50 @@ async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, e
                     run.updatedAt = new Date().toISOString();
                     jobStatusChanged = true;
 
-                    // CRITICAL: Create evidence on transition to failed/timed_out
-                    if (updated.status === 'failed' || updated.status === 'timed_out') {
+                    // CRITICAL: Create evidence on transition to failed/timed_out/skipped
+                    if (updated.status === 'failed' || updated.status === 'timed_out' || updated.status === 'skipped') {
+                        const statusLabel = updated.status === 'timed_out' ? 'Timed Out'
+                            : updated.status === 'skipped' ? 'Skipped' : 'Failed';
 
                         const failureEvidence: EvidenceCard = {
                             id: `${toolName}-${updated.status}-${Date.now()}`,
                             type: 'reputation', // Generic fallback
-                            title: `${toolName} ${updated.status === 'timed_out' ? 'Timed Out' : 'Failed'}`,
+                            title: `${toolName} ${statusLabel}`,
                             sources: [],
                             timestamp: new Date().toISOString(),
                             payload: {
                                 toolName,
                                 status: updated.status,
-                                error: (updated.job as any).error || 'No details'
+                                error: (updated.job as any).error || (updated.job as any).skipReason || 'No details'
                             },
                             confidence: 'low',
-                            notes: (updated.job as any).error || `Check ${updated.status.replace('_', ' ')}`
+                            notes: (updated.job as any).error || (updated.job as any).skipReason || `Check ${updated.status.replace('_', ' ')}`
                         };
 
                         run.evidence.push(failureEvidence);
                         evidenceAdded = true;
 
+                        // v6: Emit log event for terminal status
+                        if (!run.logEvents) run.logEvents = [];
+                        run.logEvents.push({
+                            timestamp: new Date().toISOString(),
+                            toolName,
+                            status: updated.status,
+                            message: `${toolName} ${statusLabel.toLowerCase()}: ${(updated.job as any).error || (updated.job as any).skipReason || 'Check details'}`
+                        });
+
                         logger.info(`Created evidence for ${updated.status} job`, {
                             runId: run.id,
                             toolName
+                        });
+                    } else if (updated.status === 'completed') {
+                        // v6: Emit log event for successful completion
+                        if (!run.logEvents) run.logEvents = [];
+                        run.logEvents.push({
+                            timestamp: new Date().toISOString(),
+                            toolName,
+                            status: 'completed',
+                            message: `${toolName} completed successfully`
                         });
                     }
 
@@ -1273,12 +1319,37 @@ async function checkAsyncJobStatus(
             };
         }
     } catch (error) {
-        logger.error('Async job check failed', { toolName, error: String(error) });
+        // Import ToolTransientError check
+        const { ToolTransientError, isTransientError } = await import('./utils/boundedFetch.js');
+
+        // Handle transient errors: keep job in_progress (allow retry on next poll)
+        if (error instanceof ToolTransientError || isTransientError(error)) {
+            logger.warn('Async job check hit transient error, keeping in_progress', {
+                toolName,
+                error: String(error),
+                attempts: job.attempts,
+                transientStatus: error instanceof ToolTransientError ? error.status : undefined
+            });
+            return {
+                job: {
+                    ...job,
+                    status: 'in_progress',
+                    lastChecked: now.toISOString(),
+                    lastError: error instanceof Error ? error.message : String(error),
+                    attempts: job.attempts + 1,
+                },
+                status: 'in_progress',
+            };
+        }
+
+        // Non-transient error: hard fail
+        logger.error('Async job check failed with non-transient error', { toolName, error: String(error) });
         return {
             job: {
                 ...job,
                 status: 'failed',
                 lastChecked: now.toISOString(),
+                error: error instanceof Error ? error.message : String(error),
                 attempts: job.attempts + 1,
             },
             status: 'failed',

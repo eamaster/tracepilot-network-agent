@@ -199,6 +199,14 @@ export function deriveSummaryFromEvidence(evidence: EvidenceCard[]): {
         nextSteps.push('Investigate security incident and block malicious resources');
     }
 
+    // v6: Generic fallback if nextSteps would be empty
+    if (nextSteps.length === 0) {
+        nextSteps.push('Review the evidence above to understand the current state');
+        if (whatChecked.length > 0) {
+            nextSteps.push('Run additional diagnostics if needed');
+        }
+    }
+
     // Deduplicate
     return {
         whatChecked: Array.from(new Set(whatChecked)),
