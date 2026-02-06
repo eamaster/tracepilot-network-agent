@@ -761,7 +761,15 @@ async function handleDeepConfirm(
 
         // Initialize tracking
         run.confirmedTools = run.confirmedTools || {};
+        // CRITICAL: Clear stale asyncJobs from previous deep runs
+        // Only keep jobs that are in the current selected tool list
         run.asyncJobs = run.asyncJobs || {};
+        const currentTools = new Set(confirmRequest.tools);
+        for (const toolName of Object.keys(run.asyncJobs)) {
+            if (!currentTools.has(toolName)) {
+                delete run.asyncJobs[toolName];
+            }
+        }
 
         const whatChecked: string[] = [];
         const skippedTools: Array<{ tool: string; reason: string }> = [];
@@ -1026,15 +1034,26 @@ async function handleDeepConfirm(
 
         // Generate progress map from asyncJobs (single source of truth)
         const progress: Record<string, string> = {};
+        const toolNotes: Record<string, string> = {};
+
         for (const [toolName, job] of Object.entries(run.asyncJobs)) {
             progress[toolName] = job.status;
+
+            // Add notes for failed/skipped tools
+            const jobAny = job as any;
+            if (job.status === 'failed' && jobAny.error) {
+                toolNotes[toolName] = jobAny.error;
+            } else if (jobAny.status === 'skipped' && jobAny.skipReason) {
+                toolNotes[toolName] = jobAny.skipReason;
+            }
         }
 
         return new Response(
             JSON.stringify({
                 success: true,
                 progress, // Derived from asyncJobs statuses
-                skippedTools,
+                toolNotes, // Error/skip reasons
+                skippedTools, // Legacy for compatibility
             }),
             {
                 status: 200,
@@ -1100,6 +1119,33 @@ async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, e
                     run.asyncJobs[toolName] = updated.job;
                     run.updatedAt = new Date().toISOString();
                     jobStatusChanged = true;
+
+                    // CRITICAL: Create evidence on transition to failed/timed_out
+                    if (updated.status === 'failed' || updated.status === 'timed_out') {
+
+                        const failureEvidence: EvidenceCard = {
+                            id: `${toolName}-${updated.status}-${Date.now()}`,
+                            type: 'reputation', // Generic fallback
+                            title: `${toolName} ${updated.status === 'timed_out' ? 'Timed Out' : 'Failed'}`,
+                            sources: [],
+                            timestamp: new Date().toISOString(),
+                            payload: {
+                                toolName,
+                                status: updated.status,
+                                error: (updated.job as any).error || 'No details'
+                            },
+                            confidence: 'low',
+                            notes: (updated.job as any).error || `Check ${updated.status.replace('_', ' ')}`
+                        };
+
+                        run.evidence.push(failureEvidence);
+                        evidenceAdded = true;
+
+                        logger.info(`Created evidence for ${updated.status} job`, {
+                            runId: run.id,
+                            toolName
+                        });
+                    }
 
                     // If completed, add evidence to run
                     if (updated.evidence) {

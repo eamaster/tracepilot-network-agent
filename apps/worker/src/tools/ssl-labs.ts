@@ -2,6 +2,7 @@ import type { Env } from '../env.js';
 import type { Logger } from '../middleware/logging.js';
 import type { ToolHandler } from './registry.js';
 import type { TLSPayload, EvidenceCard } from '@tracepilot/shared';
+import { boundedFetch, isTransientError, isTransientStatus } from '../utils/boundedFetch.js';
 
 /**
  * SSL Labs TLS Analyzer (async polling)
@@ -47,9 +48,14 @@ export async function startSSLLabsJob(host: string, _env: Env, logger: Logger): 
     const apiUrl = `https://api.ssllabs.com/api/v3/analyze?host=${encodeURIComponent(host)}&startNew=on&all=done`;
 
     try {
-        const response = await fetch(apiUrl, {
+        const response = await boundedFetch(apiUrl, {
             headers: { 'User-Agent': 'TracePilot/1.0' },
-        });
+        }, 15000); // 15s timeout
+
+        // Check for transient HTTP errors
+        if (isTransientStatus(response.status)) {
+            throw new Error(`SSL Labs temporarily unavailable (HTTP ${response.status})`);
+        }
 
         if (!response.ok) {
             throw new Error(`SSL Labs API error: ${response.status}`);
@@ -76,9 +82,18 @@ export async function checkSSLLabsStatus(
     const apiUrl = `https://api.ssllabs.com/api/v3/analyze?host=${encodeURIComponent(host)}&all=done`;
 
     try {
-        const response = await fetch(apiUrl, {
+        const response = await boundedFetch(apiUrl, {
             headers: { 'User-Agent': 'TracePilot/1.0' },
-        });
+        }, 10000); // 10s timeout
+
+        // Handle transient failures as pending (will retry)
+        if (isTransientStatus(response.status)) {
+            logger.warn(`SSL Labs transient error (HTTP ${response.status}), will retry`, { host });
+            return {
+                status: 'pending', // Keep pending, don't fail
+                evidence: undefined
+            };
+        }
 
         if (!response.ok) {
             logger.error('SSL Labs status check failed', { host, status: response.status });
@@ -130,6 +145,12 @@ export async function checkSSLLabsStatus(
             status: data.status === 'IN_PROGRESS' || data.status === 'DNS' ? 'in_progress' : 'pending',
         };
     } catch (error) {
+        // Check if transient error (timeout/network)
+        if (isTransientError(error)) {
+            logger.warn('SSL Labs transient error, will retry', { host, error: String(error) });
+            return { status: 'pending' }; // Keep pending for retry
+        }
+
         logger.error('SSL Labs status check exception', { host, error: String(error) });
         return { status: 'failed' };
     }

@@ -572,6 +572,20 @@ export function ChatPanel() {
         const mergedTools = [...new Set([...activeDeep.tools, ...newTools])];
         activeDeepToolsRef.current = mergedTools;
 
+        // IMMEDIATE FEEDBACK: Update UI before API call to prevent "stuck" feeling
+        const optimisticProgress: NonNullable<ChatConfirmation['progress']> = {};
+        mergedTools.forEach(tool => {
+            optimisticProgress[tool] = 'pending'; // All tools start as pending
+        });
+
+        dispatch({
+            type: 'UPDATE_CONFIRMATION_STATUS',
+            confirmationId: activeDeep.confirmationId,
+            status: 'confirmed',
+            progress: optimisticProgress,
+            toolNotes: {}
+        });
+
         try {
             const response = await fetch(`${API_BASE_URL}/api/deep/confirm`, {
                 method: 'POST',
@@ -592,32 +606,28 @@ export function ChatPanel() {
 
             const result = await response.json();
 
-            // Build initial progress from actual backend shape for merged tools
+            // Use new worker response format: result.progress and result.toolNotes
             const initialProgress: NonNullable<ChatConfirmation['progress']> = {};
             const toolNotes: Record<string, string> = {};
 
-            result.immediateToolsExecuted?.forEach((tool: string) => {
-                initialProgress[tool] = 'completed';
-            });
+            // Seed from worker's authoritative progress map
+            if (result.progress) {
+                Object.assign(initialProgress, result.progress);
+            }
 
-            result.asyncJobs?.forEach((tool: string) => {
-                if (!initialProgress[tool]) {
-                    initialProgress[tool] = 'pending';
-                }
-            });
+            // Seed from worker's toolNotes
+            if (result.toolNotes) {
+                Object.assign(toolNotes, result.toolNotes);
+            }
 
-            result.skippedTools?.forEach(({ tool, reason }: { tool: string; reason: string }) => {
-                initialProgress[tool] = 'skipped';
-                toolNotes[tool] = `Skipped: ${reason}`;
-            });
-
+            // Ensure all tools have a status (fallback to queued)
             mergedTools.forEach(tool => {
                 if (!initialProgress[tool]) {
                     initialProgress[tool] = 'queued';
                 }
             });
 
-            // Update confirmation status in history
+            // Update confirmation status in history with authoritative data
             dispatch({
                 type: 'UPDATE_CONFIRMATION_STATUS',
                 confirmationId: activeDeep.confirmationId,
@@ -719,7 +729,7 @@ export function ChatPanel() {
             // Polling budget check (don't force terminal statuses - worker is source of truth)
             if (elapsedTime > maxDuration) {
                 console.warn(`Deep polling exceeded ${maxDuration}ms budget. Pausing polling - jobs may still be running on worker.`);
-                
+
                 // Generate summary with current progress (don't mutate statuses)
                 try {
                     const run = await getRun(runId);
@@ -773,10 +783,21 @@ export function ChatPanel() {
                 });
 
                 // 2. Update from run.asyncJobs (object map from backend)
+                const newToolNotes: Record<string, string> = {};
                 if (run.asyncJobs) {
                     for (const [tool, job] of Object.entries(run.asyncJobs)) {
                         if (!newProgress[tool]) { // Only if not already terminal
                             newProgress[tool] = (job as any).status || 'pending';
+                        }
+
+                        // Extract error/skip reasons for toolNotes
+                        const jobAny = job as any;
+                        if (jobAny.status === 'failed' && jobAny.error) {
+                            newToolNotes[tool] = jobAny.error;
+                        } else if (jobAny.status === 'skipped' && jobAny.skipReason) {
+                            newToolNotes[tool] = jobAny.skipReason;
+                        } else if (jobAny.status === 'timed_out') {
+                            newToolNotes[tool] = jobAny.error || 'Check timed out';
                         }
                     }
                 }
@@ -796,7 +817,8 @@ export function ChatPanel() {
                     type: 'UPDATE_CONFIRMATION_STATUS',
                     confirmationId,
                     status: 'confirmed',
-                    progress: newProgress
+                    progress: newProgress,
+                    toolNotes: newToolNotes
                 });
 
                 // 4. Check if all tools are terminal
