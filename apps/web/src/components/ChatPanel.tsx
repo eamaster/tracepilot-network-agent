@@ -1092,19 +1092,46 @@ export function ChatPanel() {
     };
 
     // Card-based confirmation handlers (single source of truth)
+    const [confirmingId, setConfirmingId] = useState<string | null>(null); // Track which confirmation is in progress
+
     const handleConfirmFromCard = async (confirmationId: string, tools: string[]) => {
         if (!currentRunId) return;
 
+        // IMMEDIATE FEEDBACK: Show "Starting..." state
+        setConfirmingId(confirmationId);
+
+        // Immediate optimistic UI update
+        const optimisticProgress: NonNullable<ChatConfirmation['progress']> = {};
+        tools.forEach(tool => {
+            optimisticProgress[tool] = 'pending';
+        });
+
+        dispatch({
+            type: 'UPDATE_CONFIRMATION_STATUS',
+            confirmationId,
+            status: 'confirmed',
+            progress: optimisticProgress,
+            toolNotes: {}
+        });
+
+        // Transition to running_deep BEFORE API call
+        dispatch({
+            type: 'START_DEEP_DIAGNOSTICS',
+            activeDeep: {
+                runId: currentRunId,
+                tools,
+                confirmationId,
+                approved: true
+            }
+        });
+
+        // Start polling immediately (before API completes)
+        activeDeepToolsRef.current = tools;
         stopDeepPolling();
+        startDeepDiagnosticsPolling(currentRunId, tools, confirmationId, optimisticProgress);
 
         try {
-            // 1. Update confirmation status immediately
-            // (Wait until we have backend data for initial progress seeding)
-
-            // 2. Seed ref immediately
-            activeDeepToolsRef.current = tools;
-
-            // 3. API call
+            // API call in background
             const response = await fetch(`${API_BASE_URL}/api/deep/confirm`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1123,33 +1150,28 @@ export function ChatPanel() {
 
             const result = await response.json();
 
-            // 4. Build initial progress from actual backend shape
-            // immediateToolsExecuted: string[], asyncJobs: string[], skippedTools: {tool, reason}[]
+            // Use new worker response format: result.progress and result.toolNotes
             const initialProgress: NonNullable<ChatConfirmation['progress']> = {};
             const toolNotes: Record<string, string> = {};
 
-            result.immediateToolsExecuted?.forEach((tool: string) => {
-                initialProgress[tool] = 'completed';
-            });
+            // Seed from worker's authoritative progress map
+            if (result.progress) {
+                Object.assign(initialProgress, result.progress);
+            }
 
-            result.asyncJobs?.forEach((tool: string) => {
-                if (!initialProgress[tool]) {
-                    initialProgress[tool] = 'pending';
-                }
-            });
+            // Seed from worker's toolNotes
+            if (result.toolNotes) {
+                Object.assign(toolNotes, result.toolNotes);
+            }
 
-            result.skippedTools?.forEach(({ tool, reason }: { tool: string; reason: string }) => {
-                initialProgress[tool] = 'skipped';
-                toolNotes[tool] = `Skipped: ${reason}`;
-            });
-
+            // Ensure all tools have a status (fallback to queued)
             tools.forEach(tool => {
                 if (!initialProgress[tool]) {
                     initialProgress[tool] = 'queued';
                 }
             });
 
-            // 5. Update confirmation in history with initial progress
+            // Update confirmation with authoritative data from worker
             dispatch({
                 type: 'UPDATE_CONFIRMATION_STATUS',
                 confirmationId,
@@ -1157,22 +1179,12 @@ export function ChatPanel() {
                 progress: initialProgress,
                 toolNotes
             });
-
-            // 6. Transition to running_deep phase
-            dispatch({
-                type: 'START_DEEP_DIAGNOSTICS',
-                activeDeep: {
-                    runId: currentRunId,
-                    tools,
-                    confirmationId,
-                    approved: true
-                }
-            });
-
-            // 7. Start polling seeded with initial progress
-            startDeepDiagnosticsPolling(currentRunId, tools, confirmationId, initialProgress);
         } catch (err) {
+            stopDeepPolling();
+            dispatch({ type: 'FINISH_DEEP_DIAGNOSTICS' });
             dispatch({ type: 'SET_ERROR', error: err instanceof Error ? err.message : 'Failed to confirm deep tests' });
+        } finally {
+            setConfirmingId(null);
         }
     };
 
@@ -1411,21 +1423,43 @@ export function ChatPanel() {
                                     Actions
                                 </button>
 
-                                {/* Evidence tabs */}
-                                {result.evidence.map((card, idx) => (
-                                    <button
-                                        key={card.id}
-                                        className={`unified-tab unified-tab-${card.type} ${leftTab === `evidence-${idx}` ? 'active' : ''
-                                            }`}
-                                        onClick={() => dispatch({ type: 'SET_LEFT_TAB', tab: `evidence-${idx}` })}
-                                    >
+                                {/* Evidence tabs - grouped by type to avoid duplicates */}
+                                {(() => {
+                                    // Type definition for grouped evidence
+                                    type EvidenceGroup = { cards: Array<{ card: typeof result.evidence[0]; idx: number }> };
 
-                                        <span className="tab-type">{card.type.toUpperCase()}</span>
-                                        <span className={`tab-badge confidence-${card.confidence}`}>
-                                            {card.confidence}
-                                        </span>
-                                    </button>
-                                ))}
+                                    // Group evidence by type
+                                    const evidenceByType = result.evidence.reduce((acc, card, idx) => {
+                                        const type = card.type;
+                                        if (!acc[type]) {
+                                            acc[type] = { cards: [] };
+                                        }
+                                        acc[type].cards.push({ card, idx });
+                                        return acc;
+                                    }, {} as Record<string, EvidenceGroup>);
+
+                                    return Object.entries(evidenceByType).map(([type, group]) => {
+                                        const { cards } = group as EvidenceGroup;
+                                        // Find best confidence for badge
+                                        const confidences = ['high', 'medium', 'low'] as const;
+                                        const bestConfidence = confidences.find(c =>
+                                            cards.some((item: { card: typeof result.evidence[0]; idx: number }) => item.card.confidence === c)
+                                        ) || 'low';
+
+                                        return (
+                                            <button
+                                                key={type}
+                                                className={`unified-tab unified-tab-${type} ${leftTab === `evidence-${type}` ? 'active' : ''}`}
+                                                onClick={() => dispatch({ type: 'SET_LEFT_TAB', tab: `evidence-${type}` })}
+                                            >
+                                                <span className="tab-type">{type.toUpperCase()}</span>
+                                                <span className={`tab-badge confidence-${bestConfidence}`}>
+                                                    {cards.length}
+                                                </span>
+                                            </button>
+                                        );
+                                    });
+                                })()}
                             </div>
 
                             {/* Tab content area */}
@@ -1515,12 +1549,13 @@ export function ChatPanel() {
                                     </div>
                                 )}
 
+                                {/* Evidence card content - show all cards of selected type */}
+                                {leftTab.startsWith('evidence-') && (() => {
+                                    const selectedType = leftTab.replace('evidence-', '');
+                                    const cardsOfType = result.evidence.filter(card => card.type === selectedType);
+                                    if (cardsOfType.length === 0) return null;
 
-                                {/* Evidence card content */}
-                                {result.evidence.map((card, idx) => {
-                                    if (leftTab !== `evidence-${idx}`) return null;
-
-                                    return (
+                                    return cardsOfType.map((card) => (
                                         <div key={card.id} className={`evidence-card-content evidence-${card.type}`}>
                                             <h3>{card.title}</h3>
 
@@ -1553,189 +1588,194 @@ export function ChatPanel() {
                                                 <pre>{JSON.stringify(card.payload, null, 2)}</pre>
                                             </details>
                                         </div>
+                                    ));
+                                })()}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Unified Conversation Thread & Composer */}
+                    <div className="conversation-container">
+                        <div className="chat-transcript">
+                            {conversationHistory.length === 0 && phase === 'idle' && (
+                                <div className="empty-message">Enter a target above to start diagnostics.</div>
+                            )}
+
+
+                            {conversationHistory.map((item, idx) => {
+                                if (item.kind === 'text') {
+                                    return (
+                                        <div key={idx} className={`message-bubble ${item.role}`}>
+                                            <div className="message-header">
+                                                {item.role === 'assistant' ? 'TracePilot' : 'You'} • {new Date(item.timestamp).toLocaleTimeString()}
+                                            </div>
+                                            {item.replyTo && (
+                                                <div
+                                                    className="reply-indicator clickable"
+                                                    onClick={() => {
+                                                        const el = document.getElementById(item.replyTo!.id);
+                                                        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                                    }}
+                                                >
+                                                    ↩ Replying to: "{item.replyTo.excerpt}"
+                                                </div>
+                                            )}
+                                            <div className="message-content">
+                                                <MarkdownText content={item.content} />
+                                            </div>
+                                            {item.role === 'assistant' && (
+                                                <button
+                                                    className="reply-action"
+                                                    onClick={() => {
+                                                        const excerpt = item.content.slice(0, 120).trim() + (item.content.length > 120 ? '...' : '');
+                                                        dispatch({
+                                                            type: 'SET_REPLY_TO',
+                                                            replyTo: { id: `msg-${idx}`, timestamp: item.timestamp, excerpt }
+                                                        });
+                                                    }}
+                                                    id={`msg-${idx}`}
+                                                >
+                                                    ↩ Reply
+                                                </button>
+                                            )}
+                                        </div>
                                     );
-                                })}
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </div>
-
-            {/* Unified Conversation Thread & Composer */}
-            <div className="conversation-container">
-                <div className="chat-transcript">
-                    {conversationHistory.length === 0 && phase === 'idle' && (
-                        <div className="empty-message">Enter a target above to start diagnostics.</div>
-                    )}
-
-
-                    {conversationHistory.map((item, idx) => {
-                        if (item.kind === 'text') {
-                            return (
-                                <div key={idx} className={`message-bubble ${item.role}`}>
-                                    <div className="message-header">
-                                        {item.role === 'assistant' ? 'TracePilot' : 'You'} • {new Date(item.timestamp).toLocaleTimeString()}
-                                    </div>
-                                    {item.replyTo && (
-                                        <div
-                                            className="reply-indicator clickable"
-                                            onClick={() => {
-                                                const el = document.getElementById(item.replyTo!.id);
-                                                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                            }}
-                                        >
-                                            ↩ Replying to: "{item.replyTo.excerpt}"
-                                        </div>
-                                    )}
-                                    <div className="message-content">
-                                        <MarkdownText content={item.content} />
-                                    </div>
-                                    {item.role === 'assistant' && (
-                                        <button
-                                            className="reply-action"
-                                            onClick={() => {
-                                                const excerpt = item.content.slice(0, 120).trim() + (item.content.length > 120 ? '...' : '');
-                                                dispatch({
-                                                    type: 'SET_REPLY_TO',
-                                                    replyTo: { id: `msg-${idx}`, timestamp: item.timestamp, excerpt }
-                                                });
-                                            }}
-                                            id={`msg-${idx}`}
-                                        >
-                                            ↩ Reply
-                                        </button>
-                                    )}
-                                </div>
-                            );
-                        } else if (item.kind === 'confirmation') {
-                            return (
-                                <div key={item.id} className="confirmation-card" id={item.id}>
-                                    <div className="confirmation-header">
-                                        <strong>Deep Diagnostics Request</strong>
-                                        <span className={`status-badge status-${getDerivedStatus(item).toLowerCase()}`}>
-                                            {getDerivedStatus(item)}
-                                        </span>
-                                    </div>
-                                    <div className="confirmation-body">
-                                        <p>{item.reason}</p>
-                                        <div className="tools-list">
-                                            <strong>Tools:</strong> {item.tools.join(', ')}
-                                        </div>
-                                        {item.estimatedCost && <div className="estimated-cost">Est. cost: {item.estimatedCost}</div>}
-                                        {item.progress && (
-                                            <div className="progress-list">
-                                                {Object.entries(item.progress).map(([tool, status]) => (
-                                                    <div key={tool} className="progress-item-container">
-                                                        <div className="progress-item">
-                                                            <span>{tool}:</span>
-                                                            <span className={`status-${status}`}>{status}</span>
-                                                        </div>
-                                                        {item.toolNotes?.[tool] && (
-                                                            <div className="tool-note">{item.toolNotes[tool]}</div>
-                                                        )}
+                                } else if (item.kind === 'confirmation') {
+                                    return (
+                                        <div key={item.id} className="confirmation-card" id={item.id}>
+                                            <div className="confirmation-header">
+                                                <strong>Deep Diagnostics Request</strong>
+                                                <span className={`status-badge status-${getDerivedStatus(item).toLowerCase()}`}>
+                                                    {getDerivedStatus(item)}
+                                                </span>
+                                            </div>
+                                            <div className="confirmation-body">
+                                                <p>{item.reason}</p>
+                                                <div className="tools-list">
+                                                    <strong>Tools:</strong> {item.tools.join(', ')}
+                                                </div>
+                                                {item.estimatedCost && <div className="estimated-cost">Est. cost: {item.estimatedCost}</div>}
+                                                {item.progress && (
+                                                    <div className="progress-list">
+                                                        {Object.entries(item.progress).map(([tool, status]) => (
+                                                            <div key={tool} className="progress-item-container">
+                                                                <div className="progress-item">
+                                                                    <span>{tool}:</span>
+                                                                    <span className={`status-${status}`}>{status}</span>
+                                                                </div>
+                                                                {item.toolNotes?.[tool] && (
+                                                                    <div className="tool-note">{item.toolNotes[tool]}</div>
+                                                                )}
+                                                            </div>
+                                                        ))}
                                                     </div>
-                                                ))}
+                                                )}
+                                                {item.status === 'pending' && (
+                                                    <div className="confirmation-buttons">
+                                                        <button
+                                                            className="confirm-btn"
+                                                            disabled={confirmingId === item.id}
+                                                            onClick={() => handleConfirmFromCard(item.id, item.tools)}
+                                                        >
+                                                            {confirmingId === item.id ? '⏳ Starting...' : '✅ Confirm & Run'}
+                                                        </button>
+                                                        <button
+                                                            className="cancel-btn"
+                                                            onClick={() => handleCancelFromCard(item.id)}
+                                                        >
+                                                            ❌ Cancel
+                                                        </button>
+                                                    </div>
+                                                )}
                                             </div>
-                                        )}
-                                        {item.status === 'pending' && (
-                                            <div className="confirmation-buttons">
-                                                <button
-                                                    className="confirm-btn"
-                                                    onClick={() => handleConfirmFromCard(item.id, item.tools)}
-                                                >
-                                                    ✅ Confirm & Run
-                                                </button>
-                                                <button
-                                                    className="cancel-btn"
-                                                    onClick={() => handleCancelFromCard(item.id)}
-                                                >
-                                                    ❌ Cancel
-                                                </button>
-                                            </div>
-                                        )}
+                                        </div>
+                                    );
+                                }
+                                return null;
+                            })}
+
+
+                            {/* Show draft assistant message while streaming */}
+                            {draftAssistant && (
+                                <div className="message-bubble assistant draft">
+                                    <div className="message-header">TracePilot • Streaming...</div>
+                                    <div className="message-content">
+                                        <MarkdownText content={draftAssistant} />
                                     </div>
                                 </div>
-                            );
-                        }
-                        return null;
-                    })}
+                            )}
 
 
-                    {/* Show draft assistant message while streaming */}
-                    {draftAssistant && (
-                        <div className="message-bubble assistant draft">
-                            <div className="message-header">TracePilot • Streaming...</div>
-                            <div className="message-content">
-                                <MarkdownText content={draftAssistant} />
-                            </div>
+
+                            <div ref={conversationEndRef} />
                         </div>
-                    )}
 
-
-
-                    <div ref={conversationEndRef} />
-                </div>
-
-                {/* Reply Chip - shown when replying */}
-                {replyTo && (
-                    <div className="reply-chip">
-                        <span>↩ Replying to message from {new Date(replyTo.timestamp).toLocaleTimeString()}</span>
-                        <button
-                            className="reply-chip-clear"
-                            onClick={() => dispatch({ type: 'SET_REPLY_TO', replyTo: null })}
-                        >
-                            ✕
-                        </button>
-                    </div>
-                )}
-
-                {/* Notice Display */}
-                {notice && (
-                    <div className="notice-banner">
-                        {notice}
-                    </div>
-                )}
-
-                {/* Single Unified Composer */}
-                <form
-                    onSubmit={(e) => { e.preventDefault(); onSendMessage(); }}
-                    className={`composer-container ${phase === 'running_playbook' || phase === 'running_agent' || phase === 'running_deep' || phase === 'awaiting_confirmation' ? 'disabled' : ''}`}
-                >
-                    <input
-                        ref={inputRef}
-                        type="text"
-                        value={composerText}
-                        onChange={(e) => dispatch({ type: 'SET_COMPOSER_TEXT', text: e.target.value })}
-                        placeholder={
-                            phase === 'awaiting_confirmation'
-                                ? "Confirm or cancel the deep test request above…"
-                                : phase === 'running_deep'
-                                    ? "Deep diagnostics running..."
-                                    : phase === 'idle'
-                                        ? "Enter a domain, IP, or URL..."
-                                        : "Ask a follow-up or request deeper checks..."
+                        {/* Reply Chip - shown when replying */}
+                        {
+                            replyTo && (
+                                <div className="reply-chip">
+                                    <span>↩ Replying to message from {new Date(replyTo.timestamp).toLocaleTimeString()}</span>
+                                    <button
+                                        className="reply-chip-clear"
+                                        onClick={() => dispatch({ type: 'SET_REPLY_TO', replyTo: null })}
+                                    >
+                                        ✕
+                                    </button>
+                                </div>
+                            )
                         }
-                        className="composer-input"
-                        disabled={phase === 'running_playbook' || phase === 'running_agent' || phase === 'running_deep' || phase === 'awaiting_confirmation'}
-                    />
-                    <button
-                        type="submit"
-                        className="composer-submit"
-                        disabled={phase === 'running_playbook' || phase === 'running_agent' || phase === 'running_deep' || phase === 'awaiting_confirmation' || !composerText.trim()}
-                    >
-                        {phase.startsWith('running') || phase === 'running_deep' ? 'Processing...' : 'Send'}
-                    </button>
-                </form>
+
+                        {/* Notice Display */}
+                        {
+                            notice && (
+                                <div className="notice-banner">
+                                    {notice}
+                                </div>
+                            )
+                        }
+
+                        {/* Single Unified Composer */}
+                        <form
+                            onSubmit={(e) => { e.preventDefault(); onSendMessage(); }}
+                            className={`composer-container ${phase === 'running_playbook' || phase === 'running_agent' || phase === 'running_deep' || phase === 'awaiting_confirmation' ? 'disabled' : ''}`}
+                        >
+                            <input
+                                ref={inputRef}
+                                type="text"
+                                value={composerText}
+                                onChange={(e) => dispatch({ type: 'SET_COMPOSER_TEXT', text: e.target.value })}
+                                placeholder={
+                                    phase === 'awaiting_confirmation'
+                                        ? "Confirm or cancel the deep test request above…"
+                                        : phase === 'running_deep'
+                                            ? "Deep diagnostics running..."
+                                            : phase === 'idle'
+                                                ? "Enter a domain, IP, or URL..."
+                                                : "Ask a follow-up or request deeper checks..."
+                                }
+                                className="composer-input"
+                                disabled={phase === 'running_playbook' || phase === 'running_agent' || phase === 'running_deep' || phase === 'awaiting_confirmation'}
+                            />
+                            <button
+                                type="submit"
+                                className="composer-submit"
+                                disabled={phase === 'running_playbook' || phase === 'running_agent' || phase === 'running_deep' || phase === 'awaiting_confirmation' || !composerText.trim()}
+                            >
+                                {phase.startsWith('running') || phase === 'running_deep' ? 'Processing...' : 'Send'}
+                            </button>
+                        </form>
+                    </div>
+
+
+                    <footer className="footer">
+                        <p>
+                            <strong>Attribution:</strong> Cloudflare Radar data used under CC BY-NC 4.0 license.
+                        </p>
+                        <p>TracePilot is a demo/non-commercial project.</p>
+                    </footer>
+
+                </div>
             </div>
-
-
-            <footer className="footer">
-                <p>
-                    <strong>Attribution:</strong> Cloudflare Radar data used under CC BY-NC 4.0 license.
-                </p>
-                <p>TracePilot is a demo/non-commercial project.</p>
-            </footer>
-
         </div>
     );
 }
