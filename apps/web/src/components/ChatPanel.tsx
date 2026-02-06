@@ -479,6 +479,13 @@ export function ChatPanel() {
         }
     }, [draftAssistant, isNearBottom]);
 
+    // v6: Auto-focus composer when replying
+    useEffect(() => {
+        if (replyTo && inputRef.current) {
+            inputRef.current.focus();
+        }
+    }, [replyTo]);
+
     // Fetch tools on mount
     useEffect(() => {
         getTools()
@@ -716,7 +723,14 @@ export function ChatPanel() {
             const evidenceList = run.evidence
                 .map((e: any) => `- ${e.title || e.type}`)
                 .join('\n');
-            summary += `Evidence (${run.evidence.length}):\n${evidenceList}`;
+            summary += `Evidence (${run.evidence.length}):\n${evidenceList}\n\n`;
+        }
+
+        // Add Next Steps (with backend fallback)
+        if (run.summary?.nextSteps?.length) {
+            summary += 'Recommended Next Steps:\n';
+            summary += run.summary.nextSteps.map((s: string) => `- ${s}`).join('\n');
+            summary += '\n\n';
         }
 
         return summary;
