@@ -2,6 +2,8 @@ import { useReducer, useEffect, useRef, useState } from 'react';
 import { getReport, getRun, getTools, type ChatResponse, type ToolMeta, API_BASE_URL } from '../lib/api';
 import { sendChatMessageStreaming, sendAgentMessageStreaming } from '../lib/sse-client';
 import { parseTarget } from '@tracepilot/shared';
+import { Header } from './Header';
+import { Footer } from './Footer';
 
 // Simple markdown renderer component
 function MarkdownText({ content }: { content: string }) {
@@ -1291,10 +1293,7 @@ export function ChatPanel() {
 
     return (
         <div className="app">
-            <header className="header">
-                <h1>🛰️ TracePilot</h1>
-                <p>Network Troubleshooting Agent</p>
-            </header>
+            <Header />
 
             <div className="main-container">
                 {/* Left panel: Results & Conversation */}
@@ -1830,14 +1829,8 @@ export function ChatPanel() {
                     </div>
 
 
-                    <footer className="footer">
-                        <p>
-                            <strong>Attribution:</strong> Cloudflare Radar data used under CC BY-NC 4.0 license.
-                        </p>
-                        <p>TracePilot is a demo/non-commercial project.</p>
-                    </footer>
-
                 </div>
+                <Footer />
             </div>
         </div>
     );
