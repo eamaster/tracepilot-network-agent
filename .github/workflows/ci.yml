@@ -8,6 +8,9 @@ on:
 
 jobs:
   secret-scan:
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,6 +20,7 @@ jobs:
       - name: Run Gitleaks
         uses: gitleaks/gitleaks-action@v2
         env:
+          GITLEAKS_ENABLE_COMMENTS: 'false'
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   lint-and-test:
@@ -33,6 +37,9 @@ jobs:
 
       - name: Install dependencies
         run: npm install
+
+      - name: Install offline capture decoder
+        run: sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y tshark
 
       - name: Typecheck
         run: npm run typecheck

@@ -129,6 +129,7 @@ export async function ctSearchTool(input: ToolInput, env: Env, logger: Logger): 
 
         const evidence: EvidenceCard = {
             id: `ct-${Date.now()}`,
+            observer: 'external-provider',
             type: 'tls', // Fold into tls type
             title: `Certificate Transparency for ${hostname}`,
             sources: [
@@ -175,6 +176,7 @@ export async function ctSearchTool(input: ToolInput, env: Env, logger: Logger): 
 function createPartialEvidence(hostname: string, note: string): EvidenceCard {
     return {
         id: `ct-${Date.now()}`,
+        observer: 'external-provider',
         type: 'tls',
         title: `Certificate Transparency for ${hostname}`,
         sources: [

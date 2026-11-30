@@ -1,3 +1,6 @@
+import {CaptureImport} from './capture/CaptureImport';
+import {Observation,Comparison} from './capture/Observation';
+import type {LocalCaptureSummary} from '@tracepilot/shared';
 import { useReducer, useEffect, useRef, useState } from 'react';
 import { getReport, getRun, getTools, type ChatResponse, type ToolMeta, API_BASE_URL } from '../lib/api';
 import { sendChatMessageStreaming, sendAgentMessageStreaming } from '../lib/sse-client';
@@ -9,7 +12,7 @@ import { Footer } from './Footer';
 function MarkdownText({ content }: { content: string }) {
     // Convert markdown to HTML
     const renderMarkdown = (text: string) => {
-        return text
+        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
             // Bold: **text** -> <strong>text</strong>
             .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
             // Inline code: `text` -> <code>text</code>
@@ -429,6 +432,7 @@ function reducer(state: State, action: Action): State {
 }
 
 export function ChatPanel() {
+    const [capture,setCapture]=useState<LocalCaptureSummary>();
     const [state, dispatch] = useReducer(reducer, initialState);
     const { phase, result, error, notice, currentRunId, currentTarget, replyTo, conversationHistory, streamingMessages, draftAssistant, activeDeep, pendingAutoConfirm, leftTab, composerText, sessionId } = state;
 
@@ -978,8 +982,9 @@ export function ChatPanel() {
             const evidenceKeys = new Set<string>(); // Track evidence for deduplication
 
             // Always use streaming for playbook now to match the "unified log" experience
-            for await (const event of sendChatMessageStreaming(symptom, useSessionId)) {
+            for await (const event of sendChatMessageStreaming(symptom, useSessionId, capture)) {
                 if (event.type === 'run.started') {
+                    setCapture(undefined);
                     activeRunId = event.data.runId;
                     dispatch({ type: 'SET_RUN_ID', runId: activeRunId });
                 } else if (event.type === 'assistant.delta') {
@@ -1447,6 +1452,7 @@ export function ChatPanel() {
                     {/* Unified single panel with all tabs */}
                     {result && (
                         <div className="unified-results">
+                            <Comparison cards={result.evidence}/>
                             {/* Single tab bar with all tabs */}
                             <div className="unified-tabs">
                                 {/* System tabs */}
@@ -1603,7 +1609,7 @@ export function ChatPanel() {
 
                                     return cardsOfType.map((card) => (
                                         <div key={card.id} className={`evidence-card-content evidence-${card.type}`}>
-                                            <h3>{card.title}</h3>
+                                            <h3>{card.title}</h3><Observation card={card}/>
 
                                             <div className="evidence-meta">
                                                 <span className={`confidence confidence-${card.confidence}`}>
@@ -1796,6 +1802,7 @@ export function ChatPanel() {
                             )
                         }
 
+                        {phase==='idle' && <CaptureImport value={capture} onChange={setCapture}/>}
                         {/* Single Unified Composer */}
                         <form
                             onSubmit={(e) => { e.preventDefault(); onSendMessage(); }}

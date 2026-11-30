@@ -1,3 +1,4 @@
+import {httpFinding,dnsFindings} from '@tracepilot/shared';
 import type { Env } from '../env.js';
 import type { EvidenceCard } from '@tracepilot/shared';
 import { Logger } from '../middleware/logging.js';
@@ -119,6 +120,8 @@ export function deriveSummaryFromEvidence(evidence: EvidenceCard[]): {
         const payload = card.payload as any;
 
         // Generic error/failure detection first
+        if (card.type==='comparison') { whatFound.push(payload.conclusion); continue; }
+        if (card.type==='http' && !payload.tcpProbe) { whatFound.push(httpFinding(payload)); continue; }
         if (payload.error) {
             whatFound.push(`${card.title || card.type}: ${payload.error}`);
             continue;
@@ -126,6 +129,7 @@ export function deriveSummaryFromEvidence(evidence: EvidenceCard[]): {
 
         switch (card.type) {
             case 'dns':
+                whatFound.push(...dnsFindings(payload));
                 if (payload.anomalies && payload.anomalies.length > 0) {
                     whatFound.push(`DNS issues: ${payload.anomalies.join(', ')}`);
                 } else if (payload.records && payload.records.length > 0) {

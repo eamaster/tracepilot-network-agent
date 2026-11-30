@@ -1,3 +1,4 @@
+import {readChat} from './capture/ingest.js';
 import type { Env } from './env.js';
 import { validateEnv } from './env.js';
 import { corsMiddleware, addCORSHeaders } from './middleware/cors.js';
@@ -347,8 +348,9 @@ async function handleChat(
     storage: KVStorage
 ): Promise<Response> {
     // Parse request body
-    const body = await request.json();
-    const chatRequest = ChatRequestSchema.parse(body);
+    let chatRequest;
+    try { chatRequest=await readChat(request); }
+    catch(error){return Response.json({error:error instanceof Error?error.message:'Invalid request'},{status:error instanceof RangeError?413:400});}
 
     logger.info('Chat request', { mode: chatRequest.mode });
 
@@ -397,7 +399,7 @@ async function handlePlaybookJSON(
         chatRequest.sessionId || 'anonymous',
         toolRegistry,
         env,
-        logger
+        logger, chatRequest.localCapture
     );
 
     // Save run to storage
@@ -486,7 +488,7 @@ async function handlePlaybookStreaming(
         env,
         logger,
         storage,
-        writer
+        writer, chatRequest.localCapture
     ).catch((error) => {
         logger.error('Streaming playbook error', { error: String(error) });
         try {
@@ -873,6 +875,7 @@ async function handleDeepConfirm(
                         // Create low-confidence evidence
                         const skipEvidence: EvidenceCard = {
                             id: `${toolName}-skipped-${Date.now()}`,
+                            observer: 'cloudflare-worker',
                             type: 'reputation',
                             title: `${toolName} Skipped`,
                             sources: [],
@@ -921,6 +924,7 @@ async function handleDeepConfirm(
                         // CREATE LOW-CONFIDENCE EVIDENCE FOR FAILED IMMEDIATE TOOLS
                         const failureEvidence: EvidenceCard = {
                             id: `${toolName}-failed-${Date.now()}`,
+                            observer: 'cloudflare-worker',
                             type: 'reputation', // Generic fallback type
                             title: `${toolName} Check Failed`,
                             sources: [],
@@ -1153,6 +1157,7 @@ async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, e
 
                         const failureEvidence: EvidenceCard = {
                             id: `${toolName}-${updated.status}-${Date.now()}`,
+                            observer: 'cloudflare-worker',
                             type: 'reputation', // Generic fallback
                             title: `${toolName} ${statusLabel}`,
                             sources: [],

@@ -1,3 +1,4 @@
+import {httpFinding} from '@tracepilot/shared';
 import type { Run } from '@tracepilot/shared';
 import { CONFIG } from '@tracepilot/shared';
 
@@ -82,7 +83,14 @@ export class KVStorage implements IStorage {
             return null;
         }
 
-        return JSON.parse(data);
+        const run: Run = JSON.parse(data);
+        const http = run.evidence.find(card=>card.type==='http' && !card.payload.tcpProbe);
+        if (http && !(http.payload.status >= 100) && run.summary) {
+            run.summary.whatFound = run.summary.whatFound.map(line=>
+                line.startsWith('Site responding with HTTP 0 (') ? httpFinding(http.payload) : line
+            );
+        }
+        return run;
     }
 
     async updateRun(runId: string, updates: Partial<Run>): Promise<void> {

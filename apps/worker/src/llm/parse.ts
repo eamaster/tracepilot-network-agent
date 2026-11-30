@@ -37,7 +37,7 @@ export function parseAgentPlan(rawOutput: string, logger: Logger): AgentPlan {
     } catch (error) {
         logger.error('Failed to parse LLM output', {
             error: String(error),
-            rawOutput: rawOutput.substring(0, 500), // Log first 500 chars
+            outputLength: rawOutput.length, // Log first 500 chars
         });
         throw new Error(`LLM output validation failed: ${error}`);
     }

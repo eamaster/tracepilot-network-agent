@@ -147,6 +147,7 @@ export async function radarTool(input: ToolInput, env: Env, logger: Logger): Pro
                 requiresConfirmation: false,
                 evidence: {
                     id: `radar-${Date.now()}`,
+                    observer: 'external-provider',
                     type: 'radar',
                     title: `Cloudflare Radar Context for ${domain}`,
                     sources: [
@@ -231,6 +232,7 @@ export async function radarTool(input: ToolInput, env: Env, logger: Logger): Pro
 
         const evidence: EvidenceCard = {
             id: `radar-${Date.now()}`,
+            observer: 'external-provider',
             type: 'radar',
             title: `Cloudflare Radar Context for ${domain}`,
             sources: [

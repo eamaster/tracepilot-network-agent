@@ -14,8 +14,8 @@ const EnvSchema = z.object({
 
     // Optional secrets (graceful degradation)
     KV: z.any().optional(), // KV Namespace for caching
-    GEMINI_API_KEY: z.string().optional(), // Optional Gemini API key for agent mode
-    GEMINI_MODEL: z.string().optional(), // Optional Gemini model (defaults to gemini-3-flash-preview)
+    AI: z.custom<{run:(model:string,input:unknown,options?:unknown)=>Promise<{response?:unknown}>}>().optional(),
+    AI_MODEL_PRIMARY:z.string().optional(), AI_MODEL_FALLBACK:z.string().optional(), AI_MODEL_LIGHT:z.string().optional(),
     RIPE_ATLAS_KEY: z.string().optional(), // Optional RIPE Atlas key for deep diagnostics
     UPTIMEROBOT_KEY: z.string().optional(), // Optional UptimeRobot key for uptime checks
     DEBUG_RADAR: z.string().optional(), // Enable debug logging for Radar tool (set to "true")
@@ -51,7 +51,7 @@ export function validateEnv(env: unknown): Env {
 export function hasFeature(env: Env, feature: 'llm' | 'atlas' | 'uptime'): boolean {
     switch (feature) {
         case 'llm':
-            return !!env.GEMINI_API_KEY;
+            return !!env.AI;
         case 'atlas':
             return !!env.RIPE_ATLAS_KEY;
         case 'uptime':

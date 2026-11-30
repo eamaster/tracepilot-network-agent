@@ -1960,3 +1960,12 @@ body {
   opacity: 1;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
 }
+.capture-import,.observation {padding:1rem; overflow-wrap:anywhere}
+.capture-import label,.capture-import details {display:block;margin:.45rem 0}
+.capture-import input,.capture-import code {max-width:100%}
+.capture-import dialog {background:#191f38;color:#f5f7ff;border:1px solid #606a90;border-radius:.7rem;max-width:min(38rem,90vw);max-height:85vh;padding:1.5rem}
+.capture-import dialog::backdrop {background:#080c1acc}
+.capture-import pre {max-height:15rem;overflow:auto}
+.capture-import button,.observation button {padding:.4rem .7rem;cursor:pointer}
+.observation table {width:100%;text-align:left}
+.frame {display:inline-block;background:#293653;color:white;border-radius:1rem;padding:.1rem .5rem;margin:.15rem}

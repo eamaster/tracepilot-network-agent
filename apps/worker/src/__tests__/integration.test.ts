@@ -1,22 +1,62 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { unstable_dev, type Unstable_DevWorker } from 'wrangler';
+import {Miniflare,Response as WorkerResponse} from 'miniflare';
+import {build} from 'esbuild';
 
-// Skip integration tests in CI - unstable_dev has issues in GitHub Actions
-const describeOrSkip = process.env.CI ? describe.skip : describe;
+describe('Deep Confirm Integration Tests', () => {
+    let runtime:Miniflare;
+    const worker={fetch:(url:string,init?:RequestInit)=>runtime.dispatchFetch(url,init as any)};
 
-describeOrSkip('Deep Confirm Integration Tests', () => {
-    let worker: Unstable_DevWorker;
+    beforeAll(async()=>{
+        const bundle=await build({entryPoints:['src/index.ts'],bundle:true,write:false,format:'esm',
+            platform:'browser',external:['cloudflare:sockets']});
+        runtime=new Miniflare({modules:true,script:bundle.outputFiles[0].text,
+            compatibilityDate:'2023-12-18',kvNamespaces:['KV'],
+            bindings:{ALLOWED_ORIGINS:'http://localhost',CF_RADAR_TOKEN:'fixture',IPINFO_TOKEN:'fixture'},
+            outboundService:async request=>{
+                const url=new URL(request.url);
+                if(url.searchParams.get('name')==='failure.test') return WorkerResponse.json({Status:3,Answer:[]});
+                if(url.hostname==='dns.google'||url.hostname==='cloudflare-dns.com')
+                    return WorkerResponse.json({Status:0,Answer:[{name:url.searchParams.get('name'),type:1,TTL:60,data:'192.0.2.1'}]});
 
-    beforeAll(async () => {
-        worker = await unstable_dev('src/index.ts', {
-            experimental: { disableExperimentalWarning: true },
-        });
-    }, 30000);
+                if(['google.com','itwiki.ir'].includes(url.hostname)) return new WorkerResponse('OK');
+                return new WorkerResponse('Unavailable in fixture',{status:404});
+            }});
+        await runtime.ready;
+    },30000);
+    afterAll(async()=>{await runtime?.dispose();});
 
-    afterAll(async () => {
-        await worker.stop();
+    const localCapture={schemaVersion:1,captureTool:'tshark',observationPoint:'Laptop',targetFilter:'google.com',
+        totalFramesInspected:3,timeWindow:{startIso:'2025-01-01T00:00:00.000Z',endIso:'2025-01-01T00:00:00.000Z',durationMs:0},
+        findings:[{category:'dns',frameNumbers:[1],timestampIso:'2025-01-01T00:00:00.000Z',observationPoint:'Laptop',
+            queryName:'google.com',queryType:'A',resolvedAddresses:['192.0.2.1'],status:'answered',rcode:0,summaryText:'DNS reply'},
+            {category:'tcp',frameNumbers:[2,3],timestampIso:'2025-01-01T00:00:00.000Z',observationPoint:'Laptop',dstIp:'192.0.2.1',dstPort:443,
+            synCount:2,synAckObserved:false,rstObserved:false,rstBy:null,retransmissionCount:1,status:'no_reply',summaryText:'TCP: no reply observed during this capture'}]};
+    it.each([false,true])('imports and persists a comparison in the run (stream=%s)',async(stream)=>{
+        const res=await worker.fetch('http://localhost/api/chat'+(stream?'?stream=1':''),{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({mode:'playbook',symptom:'google.com',localCapture})});
+        expect(res.status).toBe(200);
+        const body=await res.text();
+        expect(body).toContain('First observed difference at TCP');
+        const id=body.match(/"runId":"([^"]+)"/)![1];
+        const report=await (await worker.fetch('http://localhost/api/report/'+id)).text();
+        expect(report).toContain('frames 2, 3');expect(report).toContain('local-capture');
     });
-
+    it.each([false,true])('reports failed HTTP without synthetic status (stream=%s)',async(stream)=>{
+        const res=await worker.fetch('http://localhost/api/chat'+(stream?'?stream=1':''),{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({mode:'playbook',symptom:'failure.test'})});
+        const body=await res.text();
+        expect(res.status).toBe(200);expect(body).toContain('No HTTP response received');expect(body).not.toContain('HTTP 0');
+    });
+    it('rejects unknown capture fields, mismatched targets, binary data and oversized input',async()=>{
+        for(const [content,type,status] of [
+            [JSON.stringify({mode:'playbook',symptom:'google.com',localCapture:{...localCapture,packetBytes:'00'}}),'application/json',400],
+            [JSON.stringify({mode:'playbook',symptom:'another.test',localCapture}),'application/json',400],
+            ['pcap','application/octet-stream',400],['x'.repeat(300000),'application/json',413]
+        ] as const){
+            const response=await worker.fetch('http://localhost/api/chat',{method:'POST',headers:{'Content-Type':type},body:content});
+            expect(response.status).toBe(status);
+        }
+    });
     it('should create run with target for itwiki.ir and allow deep confirm', async () => {
         // Step 1: Create run with exact user symptom
         const chatRes = await worker.fetch('http://localhost/api/chat', {
@@ -34,8 +74,6 @@ describeOrSkip('Deep Confirm Integration Tests', () => {
         expect(runIdMatch).toBeTruthy();
         const runId = runIdMatch![1];
 
-        // Wait for playbook to complete
-        await new Promise(resolve => setTimeout(resolve, 3000));
 
         // Step 2: GET run and assert target exists
         const getRunRes = await worker.fetch(`http://localhost/api/run/${runId}`);
@@ -81,8 +119,6 @@ describeOrSkip('Deep Confirm Integration Tests', () => {
         expect(runIdMatch).toBeTruthy();
         const runId = runIdMatch![1];
 
-        // Wait a bit for run to complete initial tools
-        await new Promise(resolve => setTimeout(resolve, 2000));
 
         // Now confirm deep tools
         const confirmRes = await worker.fetch('http://localhost/api/deep/confirm', {
@@ -98,7 +134,7 @@ describeOrSkip('Deep Confirm Integration Tests', () => {
         expect(confirmRes.status).toBe(200);
         const data = await confirmRes.json();
         expect(data).toHaveProperty('success', true);
-        expect(data).toHaveProperty('immediateToolsExecuted');
+        expect(data).toMatchObject({progress:{ripestat:'completed',rdap:'completed'}});
         expect(data).toHaveProperty('skippedTools');
     }, 15000);
 
@@ -117,7 +153,6 @@ describeOrSkip('Deep Confirm Integration Tests', () => {
         const runIdMatch = chatText.match(/"runId":"([^"]+)"/);
         const runId = runIdMatch![1];
 
-        await new Promise(resolve => setTimeout(resolve, 2000));
 
         // Try to confirm a mix of satisfiable and potentially unsatisfiable tools
         const confirmRes = await worker.fetch('http://localhost/api/deep/confirm', {
@@ -134,8 +169,8 @@ describeOrSkip('Deep Confirm Integration Tests', () => {
         const data = await confirmRes.json() as any;
         expect(data).toHaveProperty('success', true);
         // Should have either executed or skipped each tool
-        const totalTools = (data.immediateToolsExecuted?.length || 0) + (data.skippedTools?.length || 0);
-        expect(totalTools).toBeGreaterThan(0);
+        expect(data.progress.ripestat).toBe('completed');
+        expect(['completed','skipped']).toContain(data.progress.peeringdb);
     }, 15000);
 
     it('should return 404 for missing runId', async () => {
@@ -172,7 +207,7 @@ describeOrSkip('Deep Confirm Integration Tests', () => {
     });
 });
 
-describeOrSkip('Guardrails - No Hardcoding', () => {
+describe('Guardrails - No Hardcoding', () => {
     it('should have no tool-name branching in deep confirm', async () => {
         const fs = await import('fs/promises');
         const indexContent = await fs.readFile('src/index.ts', 'utf-8');
@@ -201,7 +236,7 @@ describeOrSkip('Guardrails - No Hardcoding', () => {
 });
 
 // NEW TESTS FOR DEEP DIAGNOSTICS REGRESSION FIXES
-describeOrSkip('Deep Diagnostics Regression Tests', () => {
+describe('Deep Diagnostics Regression Tests', () => {
     it('should not prematurely timeout long-running async jobs', () => {
         // Mock tool with 120s estimatedDuration
         const mockToolDef = {
@@ -230,7 +265,7 @@ describeOrSkip('Deep Diagnostics Regression Tests', () => {
 
         const mockEnv = {
             // SSL_LABS_KEY is NOT present
-            GEMINI_API_KEY: 'test'
+            IPINFO_TOKEN: 'fixture'
         };
 
         // Logic: if toolDef.requiresSecret exists and env[secretKey] is missing

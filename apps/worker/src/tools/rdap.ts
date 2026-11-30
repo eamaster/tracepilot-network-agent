@@ -137,6 +137,7 @@ export async function rdapTool(input: ToolInput, env: Env, logger: Logger): Prom
 
         const evidence: EvidenceCard = {
             id: `rdap-${Date.now()}`,
+            observer: 'external-provider',
             type: 'identity', // Fold into identity type (Option A)
             title: `RDAP Registration Context for ${normalizedTarget}`,
             sources: [
@@ -223,6 +224,7 @@ function isIPAddress(target: string): boolean {
 function createPartialEvidence(target: string, type: string, note: string): EvidenceCard {
     return {
         id: `rdap-${Date.now()}`,
+        observer: 'external-provider',
         type: 'identity',
         title: `RDAP Registration Context for ${target}`,
         sources: [

@@ -1,3 +1,4 @@
+import {observerOf,httpFinding} from '@tracepilot/shared';
 import type { Run } from '@tracepilot/shared';
 
 /**
@@ -50,6 +51,8 @@ export function generateMarkdownReport(run: Run): string {
 
         for (const evidence of run.evidence) {
             lines.push(`### ${evidence.title}`);
+            lines.push('**Observer:** '+observerOf(evidence));
+            if(evidence.type==='http' && !evidence.payload.tcpProbe) lines.push(httpFinding(evidence.payload));
             lines.push(`**Type:** ${evidence.type}`);
             lines.push(`**Confidence:** ${evidence.confidence}`);
             lines.push(`**Timestamp:** ${new Date(evidence.timestamp).toLocaleString()}`);

@@ -93,6 +93,7 @@ export async function tcpProbeTool(input: ToolInput, env: Env, logger: Logger): 
     // Fold into HTTP evidence type (Option A)
     const evidence: EvidenceCard = {
         id: `tcp-probe-${Date.now()}`,
+        observer: 'cloudflare-worker',
         type: 'http', // Fold into http type
         title: `TCP Connectivity Test for ${hostname}`,
         sources: [

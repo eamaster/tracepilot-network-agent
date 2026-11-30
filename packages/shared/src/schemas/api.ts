@@ -1,3 +1,4 @@
+import {LocalCaptureSummarySchema} from './capture.js';
 import { z } from 'zod';
 import { EvidenceCardSchema } from './evidence.js';
 
@@ -10,6 +11,7 @@ export const ChatRequestSchema = z.discriminatedUnion('mode', [
     // Playbook mode (existing behavior)
     z.object({
         mode: z.literal('playbook'),
+        localCapture: LocalCaptureSummarySchema.optional(),
         symptom: z.string().min(1).max(500),
         sessionId: z.string().optional(),
         options: z

@@ -2,13 +2,10 @@
 # Copy this file to .dev.vars and fill in your actual values
 # .dev.vars is gitignored and will NOT be committed
 
-GEMINI_API_KEY=your_gemini_api_key_here
 CF_RADAR_TOKEN=your_cloudflare_radar_token_here
 IPINFO_TOKEN=your_ipinfo_token_here
 ALLOWED_ORIGINS=http://localhost:5173
 
-# Optional: Gemini model (defaults to gemini-3-flash-preview if not set)
-# GEMINI_MODEL=gemini-3-flash-preview
 
 # Optional: RIPE Atlas API key for deep routing diagnostics
 # Get one at: https://atlas.ripe.net/keys/
@@ -29,3 +26,6 @@ ALLOWED_ORIGINS=http://localhost:5173
 RIPE_ATLAS_KEY=
 UPTIMEROBOT_KEY=
 URLHAUS_AUTH_KEY=
+AI_MODEL_PRIMARY="@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+AI_MODEL_FALLBACK="@cf/meta/llama-4-scout-17b-16e-instruct"
+AI_MODEL_LIGHT="@cf/meta/llama-3.1-8b-instruct-fp8"

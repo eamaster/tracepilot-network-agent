@@ -1,3 +1,4 @@
+import {Observation} from './capture/Observation';
 import { useState } from 'react';
 import type { EvidenceCard } from '@tracepilot/shared';
 
@@ -41,7 +42,7 @@ export function EvidencePanel({ evidence }: EvidencePanelProps) {
 
             {/* Active card content */}
             <div className={`evidence-card-content evidence-${activeCard.type}`}>
-                <h3>{activeCard.title}</h3>
+                <h3>{activeCard.title}</h3><Observation card={activeCard}/>
 
                 <div className="evidence-meta">
                     <span className={`confidence confidence-${activeCard.confidence}`}>

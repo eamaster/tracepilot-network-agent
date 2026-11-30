@@ -5,6 +5,8 @@ import { z } from 'zod';
  */
 
 export const EvidenceTypeSchema = z.enum([
+    'packet',
+    'comparison',
     'dns',
     'identity',
     'http',
@@ -27,6 +29,8 @@ export const SourceProvenanceSchema = z.object({
 });
 
 export const EvidenceCardSchema = z.object({
+    observer: z.enum(['cloudflare-worker','external-provider','local-capture']).optional(), // Older stored runs omit this field.
+    observerLabel: z.string().optional(),
     id: z.string(),
     type: EvidenceTypeSchema,
     title: z.string(),
@@ -54,8 +58,10 @@ export const DNSRecordSchema = z.object({
 
 export const DNSPayloadSchema = z.object({
     records: z.array(DNSRecordSchema),
+    queries: z.array(z.object({ resolver:z.string(), recordType:z.string(), latencyMs:z.number(), rcode:z.number().nullable(), error:z.string().optional(), records:z.array(DNSRecordSchema) })).optional(),
     resolverComparison: z
         .object({
+            differences: z.array(z.string()).optional(),
             mismatch: z.boolean(),
             details: z.string().optional(),
         })
@@ -93,7 +99,8 @@ export const IdentityPayloadSchema = z.object({
 // HTTP probe payload schema
 export const HTTPPayloadSchema = z.object({
     url: z.string(),
-    status: z.number().optional(),
+    status: z.number().int().min(100).max(599).nullable(),
+    errorCode: z.string().optional(),
     statusText: z.string().optional(),
     headers: z.record(z.string()).optional(),
     timing: z
