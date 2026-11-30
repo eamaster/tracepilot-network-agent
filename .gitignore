@@ -53,3 +53,6 @@ worker-configuration.d.ts
 
 # OS files
 Thumbs.db
+
+# Public UI design tokens
+!/apps/web/src/styles/tokens.css

@@ -1,0 +1,10 @@
+:root{
+ color-scheme:dark;--bg:#09111e;--panel:#101d30;--inset:#0b1627;--line:#2b3c54;--text:#f0f5fd;--muted:#adbed3;--blue:#3b78ff;--blue-light:#9dc3ff;--green:#66ddb1;--amber:#ffc68a;--rose:#ffa9b8;--transparent:transparent;
+ --font:Inter,system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+ --xs:4px;--sm:8px;--md:16px;--lg:24px;--xl:32px;--r:12px;--pill:99px;--sticky:5;--bar:68px;--pad:16px;--columns:1fr;--cards:1fr;--pair:1fr;--command:column;--desktop:none;--mobile:flex;--pane-height:auto;--chat-height:calc(100dvh - 160px);--hero:clamp(38px,6vw,68px);
+}
+/* sm, md, lg and xl layout thresholds live here. */
+@media(min-width:640px){:root{--pad:24px;--cards:repeat(2,minmax(0,1fr));--command:row}}
+@media(min-width:768px){:root{--pad:32px;--pair:repeat(2,minmax(0,1fr))}}
+@media(min-width:1024px){:root{--columns:minmax(0,1.85fr) minmax(0,1fr);--desktop:flex;--mobile:none;--pane-height:calc(100dvh - 128px);--chat-height:var(--pane-height);--cards:repeat(4,minmax(0,1fr))}}
+@media(min-width:1280px){:root{--pad:48px}}
