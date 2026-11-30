@@ -255,6 +255,7 @@ export async function checkAtlasStatus(
 
         const evidence: EvidenceCard = {
             id: `routing_${Date.now()}`,
+            observer: 'external-provider',
             type: 'routing',
             title: `Distributed Routing Analysis`,
             sources: [{

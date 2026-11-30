@@ -125,6 +125,7 @@ export async function spamhausDropTool(input: ToolInput, env: Env, logger: Logge
 
     const evidence: EvidenceCard = {
         id: `spamhaus-${Date.now()}`,
+        observer: 'external-provider',
         type: 'reputation',
         title: match ? `Spamhaus DROP Match for ${ip}` : `Spamhaus DROP Check for ${ip}`,
         sources: [

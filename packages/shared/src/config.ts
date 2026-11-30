@@ -98,3 +98,25 @@ export const CONFIG = {
 } as const;
 
 export type AtlasRegionPreset = keyof typeof CONFIG.ATLAS_REGIONS;
+
+export const DIAGNOSTICS = {
+    resolvers: { cloudflare: 'https://cloudflare-dns.com/dns-query', google: 'https://dns.google/resolve' },
+    families: ['A', 'AAAA'],
+    models: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/meta/llama-4-scout-17b-16e-instruct', '@cf/meta/llama-3.1-8b-instruct-fp8'],
+    ai: { temperature: 0.1, tokens: 640, history: 6, contextChars: 10000, timeoutMs: 20000 },
+    maxBytes: 262144, maxFindings: 256, maxFrames: 512, maxText: 256,
+    tsharkTimeoutMs: 120000, tsharkBuffer: 32 * 1024 * 1024,
+    noReply: 'no reply observed during this capture',
+    noHttp: 'No HTTP response received',
+    origin: 'https://eamaster.github.io',
+    fields: ['frame.number','frame.time_epoch','ip.src','ip.dst','ipv6.src','ipv6.dst','tcp.srcport','tcp.dstport','tcp.stream','tcp.flags.syn','tcp.flags.ack','tcp.flags.reset','tcp.analysis.retransmission','dns.id','dns.flags.response','dns.flags.rcode','dns.qry.name','dns.qry.type','dns.a','dns.aaaa','tls.handshake.extensions_server_name','tls.alert_message.level','tls.alert_message.desc','udp.srcport','udp.dstport','dns.response_to','tcp.seq','tcp.ack'],
+} as const;
+
+export const CAPTURE_UI = {
+    attach:'Attach Local Capture', preview:'Preview local capture', confirm:'Attach to next run',
+    privacy:'Raw .pcapng stays on your device. Only this summarized JSON is sent when you start the run.',
+    command:'npx --no-install tracepilot-capture analyze capture.pcapng --target example.com --out summary.json',
+    copy:'Copy Wireshark Filter', comparison:'Point of divergence', external:'Cloudflare Worker (external view)',
+    local:'Local device capture (Wireshark view)', resolverNote:'Different answers can result from CDN or geographic steering.',
+    observers:{'local-capture':'Local Capture','cloudflare-worker':'Cloudflare Worker','external-provider':'External Provider'},
+};

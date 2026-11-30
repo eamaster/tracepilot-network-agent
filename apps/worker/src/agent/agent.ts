@@ -88,8 +88,8 @@ function buildFallbackResponse(session: Session, errorMessage: string): string {
     const lines: string[] = [];
 
     // Friendly header explaining why LLM is unavailable
-    if (errorMessage.includes('GEMINI_API_KEY')) {
-        lines.push('⚠️ **LLM agent mode is currently unavailable** (GEMINI_API_KEY not configured).');
+    if (errorMessage.includes('Workers AI binding')) {
+        lines.push('⚠️ **LLM agent mode is currently unavailable** (Workers AI binding not configured).');
     } else {
         lines.push('⚠️ **LLM agent mode temporarily unavailable** (service error).');
     }
@@ -132,8 +132,8 @@ function buildFallbackResponse(session: Session, errorMessage: string): string {
     }
 
     // Helpful note about enabling full agent mode
-    if (errorMessage.includes('GEMINI_API_KEY')) {
-        lines.push('💡 To enable full conversational agent mode, configure `GEMINI_API_KEY` in the worker environment.');
+    if (errorMessage.includes('Workers AI binding')) {
+        lines.push('💡 To enable full conversational agent mode, configure `Workers AI binding` in the worker environment.');
     }
 
     return lines.join('\n');

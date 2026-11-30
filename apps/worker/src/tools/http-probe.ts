@@ -58,11 +58,11 @@ export async function httpProbeTool(input: ToolInput, _env: Env, logger: Logger)
         // Resolve domain via DoH
         const resolved = await resolveDomainSafe(hostname);
         if (resolved.error) {
-            return {
-                success: false,
-                requiresConfirmation: false,
-                error: `DNS resolution failed: ${resolved.error}`,
-            };
+            return {success:true, requiresConfirmation:false, evidence:{
+                id:'http-'+Date.now(), type:'http', observer:'cloudflare-worker', title:'HTTP probe for '+hostname,
+                timestamp:new Date().toISOString(), sources:[{provider:'Cloudflare Worker',queriedAt:new Date().toISOString()}],
+                confidence:'low', payload:{url:url.href,status:null,errorCode:'DNS',error:resolved.error}
+            }};
         }
         logger.info('Resolved domain', { hostname, ip: resolved.ip });
     }
@@ -89,6 +89,7 @@ export async function httpProbeTool(input: ToolInput, _env: Env, logger: Logger)
             requiresConfirmation: false,
             evidence: {
                 id: `http-${Date.now()}`,
+                observer: 'cloudflare-worker',
                 type: 'http',
                 title: `HTTP Probe for ${target}`,
                 sources: [
@@ -101,7 +102,7 @@ export async function httpProbeTool(input: ToolInput, _env: Env, logger: Logger)
                 timestamp: new Date().toISOString(),
                 payload: {
                     url: url.toString(),
-                    error: String(error),
+                    status: null, error: String(error), errorCode: error instanceof Error ? error.name : 'NetworkError',
                     timing: { total: duration },
                 },
                 confidence: 'low',
@@ -159,6 +160,7 @@ export async function httpProbeTool(input: ToolInput, _env: Env, logger: Logger)
 
     const evidence: EvidenceCard = {
         id: `http-${Date.now()}`,
+        observer: 'cloudflare-worker',
         type: 'http',
         title: `HTTP Probe for ${target}`,
         sources: [

@@ -1,4 +1,4 @@
-import type { ChatEvent } from '@tracepilot/shared';
+import type { LocalCaptureSummary, ChatEvent } from '@tracepilot/shared';
 import { API_BASE_URL } from './api.js';
 
 /**
@@ -7,7 +7,7 @@ import { API_BASE_URL } from './api.js';
  */
 export async function* sendChatMessageStreaming(
     symptom: string,
-    sessionId?: string
+    sessionId?: string, localCapture?:LocalCaptureSummary
 ): AsyncGenerator<ChatEvent> {
     const response = await fetch(`${API_BASE_URL}/api/chat?stream=1`, {
         method: 'POST',
@@ -16,13 +16,13 @@ export async function* sendChatMessageStreaming(
         },
         body: JSON.stringify({
             symptom,
-            mode: 'playbook',
+            mode: 'playbook', localCapture,
             sessionId,
         }),
     });
 
     if (!response.ok) {
-        throw new Error(`Streaming failed: ${response.status}`);
+        throw new Error((await response.json().catch(()=>({}))).error || 'Request failed: '+response.status);
     }
 
     const reader = response.body!.getReader();

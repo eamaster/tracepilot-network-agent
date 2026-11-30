@@ -129,6 +129,7 @@ export async function identityTool(input: ToolInput, env: Env, logger: Logger): 
 
     const evidence: EvidenceCard = {
         id: `identity-${Date.now()}`,
+        observer: 'external-provider',
         type: 'identity',
         title: `IP/ASN Identity for ${target}`,
         sources: [

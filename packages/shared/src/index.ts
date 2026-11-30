@@ -46,3 +46,6 @@ export { mergeIdentityData } from './normalizers/identity.js';
 
 // Utilities
 export { parseTarget } from './target.js';
+export { DIAGNOSTICS,CAPTURE_UI } from './config.js';
+export * from './observations.js';
+export * from './schemas/capture.js';

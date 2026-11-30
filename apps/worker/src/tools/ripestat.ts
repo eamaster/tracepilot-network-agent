@@ -110,6 +110,7 @@ export async function ripestatTool(input: ToolInput, env: Env, logger: Logger): 
 
             const evidence: EvidenceCard = {
                 id: `ripestat-${Date.now()}`,
+                observer: 'external-provider',
                 type: 'ripestat',
                 title: `RIPEstat Routing Context for ${resource}`,
                 sources: [
@@ -169,6 +170,7 @@ export async function ripestatTool(input: ToolInput, env: Env, logger: Logger): 
 function createPartialEvidence(resource: string, note: string): EvidenceCard {
     return {
         id: `ripestat-${Date.now()}`,
+        observer: 'external-provider',
         type: 'ripestat',
         title: `RIPEstat Routing Context for ${resource}`,
         sources: [

@@ -1,3 +1,4 @@
+import {observerOf} from '@tracepilot/shared';
 import type { Env } from '../env.js';
 import type { ToolInput, ToolOutput, ToolDefinition, EvidenceCard } from '@tracepilot/shared';
 import { Logger } from '../middleware/logging.js';
@@ -88,6 +89,7 @@ export class ToolRegistry {
         try {
             const result = await tool.handler(input, env, logger);
             const duration = Date.now() - startTime;
+            if (result.evidence) result.evidence.observer ??= observerOf(result.evidence);
 
             return {
                 ...result,

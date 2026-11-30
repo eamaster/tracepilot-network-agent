@@ -34,6 +34,9 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Install offline capture decoder
+        run: sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y tshark
+
       - name: Typecheck
         run: npm run typecheck
 

@@ -104,6 +104,7 @@ export async function peeringdbTool(input: ToolInput, env: Env, logger: Logger):
 
         const evidence: EvidenceCard = {
             id: `peeringdb-${Date.now()}`,
+            observer: 'external-provider',
             type: 'identity', // Fold into identity type
             title: `PeeringDB Network Info for AS${asn}`,
             sources: [
@@ -150,6 +151,7 @@ export async function peeringdbTool(input: ToolInput, env: Env, logger: Logger):
 function createPartialEvidence(asn: number, note: string): EvidenceCard {
     return {
         id: `peeringdb-${Date.now()}`,
+        observer: 'external-provider',
         type: 'identity',
         title: `PeeringDB Network Info for AS${asn}`,
         sources: [

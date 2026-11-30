@@ -1,3 +1,6 @@
+import {summarizeCapture} from '../capture/ingest.js';
+import type {LocalCaptureSummary} from '@tracepilot/shared';
+import {httpFinding,dnsFindings} from '@tracepilot/shared';
 import type { Env } from '../env.js';
 import type { EvidenceCard } from '@tracepilot/shared';
 import { parseTarget } from '@tracepilot/shared';
@@ -29,7 +32,7 @@ export async function runPlaybook(
     _sessionId: string,
     toolRegistry: ToolRegistry,
     env: Env,
-    logger: Logger
+    logger: Logger, localCapture?:LocalCaptureSummary
 ): Promise<PlaybookResult> {
     const runId = `run_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     const evidence: EvidenceCard[] = [];
@@ -105,18 +108,12 @@ export async function runPlaybook(
         const dnsEvidence = evidence.find((e) => e.type === 'dns');
         const payload = dnsEvidence?.payload as any;
 
+        if (payload) whatFound.push(...dnsFindings(payload));
         if (payload && payload.anomalies && payload.anomalies.length > 0) {
             addMessage(`⚠️ DNS issues detected: ${payload.anomalies.join(', ')}`);
             whatFound.push(`DNS problems: ${payload.anomalies.join(', ')}`);
 
-            // Stop early on hard DNS failure
-            if (payload.records.length === 0) {
-                addMessage('🛑 Cannot proceed: DNS resolution completely failed.');
-                nextSteps.push('Check if the domain exists or is expired');
-                nextSteps.push('Verify DNS configuration with domain registrar');
-                nextSteps.push('Try using different public DNS resolvers (8.8.8.8, 1.1.1.1)');
-                return { runId, evidence, summary: { whatChecked, whatFound, nextSteps }, messages };
-            }
+
         } else if (payload && payload.records) {
             addMessage(`✅ DNS: Found ${payload.records.length} record(s)`);
             whatFound.push(`DNS resolves correctly with ${payload.records.length} record(s)`);
@@ -184,11 +181,10 @@ export async function runPlaybook(
         const payload = httpEvidence?.payload as any;
 
         if (payload) {
-            const status = payload.status || 0;
-            const timing = payload.timing?.total || 0;
-
-            addMessage(`✅ HTTP: ${status} in ${timing}ms`);
-            whatFound.push(`Site responding with HTTP ${status} (${timing}ms)`);
+            const status = payload.status;
+            const finding = httpFinding(payload);
+            addMessage(finding);
+            whatFound.push(finding);
 
             if (status >= 400 && status < 600) {
                 whatFound.push(`HTTP error status: ${status}`);
@@ -236,6 +232,12 @@ export async function runPlaybook(
         addMessage(`⚠️ Radar check failed: ${radarResult.error || 'No data available'}`);
     }
 
+    if(localCapture){
+        const cards=await summarizeCapture(target,evidence,localCapture,env,logger);
+        evidence.push(...cards);
+        whatChecked.push('Local capture from '+localCapture.observationPoint);
+        whatFound.push(cards[cards.length-1].payload.conclusion);
+    }
     // Generate summary and intelligent next steps
     addMessage('\n📋 Summary:');
     addMessage(`What I checked: ${whatChecked.join(', ')}`);
@@ -247,7 +249,7 @@ export async function runPlaybook(
     nextSteps.push(...computedNextSteps);
 
     // Add contextual message for healthy sites with ranking
-    if (!signals.dnsHadIssues && !signals.httpHadError && !signals.httpPotentialBlock) {
+    if (!localCapture && !signals.dnsHadIssues && !signals.httpHadError && !signals.httpPotentialBlock) {
         addMessage('✅ Basic diagnostics indicate a healthy site path.');
         if (signals.radarHadRank) {
             addMessage('📈 Note: This is an established domain with global ranking - less likely to be a basic infrastructure failure.');
@@ -287,7 +289,7 @@ function deriveSignalsFromEvidence(evidence: EvidenceCard[]): DiagnosticSignals 
         dnsHadIssues: false,
         dnsAnomalies: [],
         dnsRecordCount: 0,
-        httpHadError: false,
+        httpHadError: !evidence.some(e=>e.type === 'http' && e.payload.status >= 100),
         httpPotentialBlock: false,
         radarHadRank: false,
     };
@@ -401,7 +403,7 @@ export async function runPlaybookStreaming(
     env: Env,
     logger: Logger,
     storage: any, // KVStorage - avoiding circular import
-    writer: WritableStreamDefaultWriter<string>
+    writer: WritableStreamDefaultWriter<string>, localCapture?:LocalCaptureSummary
 ): Promise<string> {
     // Import SSE encoder
     const { SSEEncoder } = await import('../utils/sse.js');
@@ -532,24 +534,12 @@ export async function runPlaybookStreaming(
         const dnsEvidence = evidence.find((e) => e.type === 'dns');
         const payload = dnsEvidence?.payload as any;
 
+        if (payload) whatFound.push(...dnsFindings(payload));
         if (payload && payload.anomalies && payload.anomalies.length > 0) {
             await emitDelta(`⚠️ DNS issues detected: ${payload.anomalies.join(', ')}`);
             whatFound.push(`DNS problems: ${payload.anomalies.join(', ')}`);
 
-            if (payload.records.length === 0) {
-                await emitDelta('🛑 Cannot proceed: DNS resolution completely failed.');
-                nextSteps.push('Check if the domain exists or is expired');
-                nextSteps.push('Verify DNS configuration with domain registrar');
 
-                await writer.write(
-                    SSEEncoder.encode({
-                        type: 'agent.summary',
-                        data: { whatChecked, whatFound, nextSteps },
-                    })
-                );
-                await writer.close();
-                return runId;
-            }
         } else if (payload && payload.records) {
             await emitDelta(`✅ DNS: Found ${payload.records.length} record(s)`);
             whatFound.push(`DNS resolves correctly with ${payload.records.length} record(s)`);
@@ -597,11 +587,10 @@ export async function runPlaybookStreaming(
         const payload = httpEvidence?.payload as any;
 
         if (payload) {
-            const status = payload.status || 0;
-            const timing = payload.timing?.total || 0;
-
-            await emitDelta(`✅ HTTP: ${status} in ${timing}ms`);
-            whatFound.push(`Site responding with HTTP ${status} (${timing}ms)`);
+            const status = payload.status;
+            const finding = httpFinding(payload);
+            await emitDelta(finding);
+            whatFound.push(finding);
 
             if (status >= 400 && status < 600) {
                 whatFound.push(`HTTP error status: ${status}`);
@@ -647,6 +636,13 @@ export async function runPlaybookStreaming(
         await emitDelta(`⚠️ Radar check failed: ${radarResult.error || 'No data available'}`);
     }
 
+    if(localCapture){
+        const cards=await summarizeCapture(target,evidence,localCapture,env,logger);
+        evidence.push(...cards);
+        whatChecked.push('Local capture from '+localCapture.observationPoint);
+        whatFound.push(cards[cards.length-1].payload.conclusion);
+        for(const card of cards) await writer.write(SSEEncoder.encode({type:'tool.result',data:{evidence:card}}));
+    }
     // Generate summary (same as non-streaming)
     await emitDelta('\n📋 Summary:');
     await emitDelta(`What I checked: ${whatChecked.join(', ')}`);
@@ -656,7 +652,7 @@ export async function runPlaybookStreaming(
     const computedNextSteps = computeNextSteps(signals);
     nextSteps.push(...computedNextSteps);
 
-    if (!signals.dnsHadIssues && !signals.httpHadError && !signals.httpPotentialBlock) {
+    if (!localCapture && !signals.dnsHadIssues && !signals.httpHadError && !signals.httpPotentialBlock) {
         await emitDelta('✅ Basic diagnostics indicate a healthy site path.');
         if (signals.radarHadRank) {
             await emitDelta('📈 Note: This is an established domain with global ranking - less likely to be a basic infrastructure failure.');

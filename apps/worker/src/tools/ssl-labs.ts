@@ -138,6 +138,7 @@ export async function checkSSLLabsStatus(
 
             const evidence: EvidenceCard = {
                 id: `tls_${Date.now()}`,
+                observer: 'external-provider',
                 type: 'tls',
                 title: `TLS Analysis for ${host}`,
                 sources: [{

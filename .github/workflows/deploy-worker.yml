@@ -1,24 +1,7 @@
 name: Deploy Worker to Cloudflare
 
-# NOTE: Automatic deployment is disabled by default
-# Before enabling, you MUST:
-# 1. Create KV namespace: npx wrangler kv:namespace create "KV"
-# 2. Update wrangler.toml with the KV namespace IDs
-# 3. Set secrets: CF_RADAR_TOKEN, IPINFO_TOKEN, ALLOWED_ORIGINS
-# 4. Add GitHub secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
-#
-# Then uncomment the push trigger below to enable auto-deployment
-
+# Manual in-place deployment using the existing Wrangler configuration.
 on:
-  # Commented out automatic deployment - uncomment after setup
-  # push:
-  #   branches: [main]
-  #   paths:
-  #     - 'apps/worker/**'
-  #     - 'packages/shared/**'
-  #     - '.github/workflows/deploy-worker.yml'
-
-  # Manual deployment only for now
   workflow_dispatch:
 
 jobs:

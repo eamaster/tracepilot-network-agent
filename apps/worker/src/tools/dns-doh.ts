@@ -1,6 +1,6 @@
 import type { Env } from '../env.js';
 import type { ToolInput, ToolOutput, EvidenceCard, DNSPayload } from '@tracepilot/shared';
-import { CONFIG, normalizeDNSResponses } from '@tracepilot/shared';
+import { CONFIG, DIAGNOSTICS, normalizeDNSResponses } from '@tracepilot/shared';
 import { Logger } from '../middleware/logging.js';
 import { z } from 'zod';
 
@@ -12,7 +12,7 @@ const DNSToolInputSchema = z.object({
     target: z.string(),
     options: z
         .object({
-            recordTypes: z.array(z.string()).optional().default(['A', 'AAAA']),
+            recordTypes: z.array(z.string()).optional().default([...DIAGNOSTICS.families]),
         })
         .optional(),
 });
@@ -23,11 +23,7 @@ async function queryDoH(
     type: string,
     logger: Logger
 ): Promise<any> {
-    const endpoints = {
-        cloudflare: 'https://cloudflare-dns.com/dns-query',
-        google: 'https://dns.google/resolve',
-    };
-
+    const endpoints = DIAGNOSTICS.resolvers;
     const url = `${endpoints[provider]}?name=${encodeURIComponent(domain)}&type=${type}`;
 
     try {
@@ -38,24 +34,24 @@ async function queryDoH(
 
         if (!response.ok) {
             logger.warn(`DoH query failed for ${provider}`, { provider, domain, type, status: response.status });
-            return null;
+            throw new Error('Resolver HTTP '+response.status);
         }
 
         return await response.json();
     } catch (error) {
         logger.warn(`DoH query error for ${provider}`, { provider, domain, type, error: String(error) });
-        return null;
+        throw error;
     }
 }
 
 export async function dnsDohTool(input: ToolInput, env: Env, logger: Logger): Promise<ToolOutput> {
     const { target, options } = DNSToolInputSchema.parse(input);
-    const recordTypes = options?.recordTypes || ['A', 'AAAA'];
+    const recordTypes = options?.recordTypes || DIAGNOSTICS.families;
 
     logger.info('Running DNS DoH tool', { target, recordTypes });
 
     // Check cache
-    const cacheKey = `dns:${target}:${recordTypes.join(',')}`;
+    const cacheKey = `dns:v2:${target}:${recordTypes.join(',')}`;
     const cached = await env.KV.get(cacheKey);
 
     if (cached) {
@@ -69,39 +65,35 @@ export async function dnsDohTool(input: ToolInput, env: Env, logger: Logger): Pr
     }
 
     // Query both providers for all record types
-    const cfResults: any[] = [];
-    const googleResults: any[] = [];
-
-    for (const type of recordTypes) {
-        const [cf, google] = await Promise.all([
-            queryDoH('cloudflare', target, type, logger),
-            queryDoH('google', target, type, logger),
-        ]);
-
-        if (cf) cfResults.push(cf);
-        if (google) googleResults.push(google);
-    }
-
-    // Merge results (use first successful response from each provider)
-    const cfResponse = cfResults.find((r) => r.Status === 0) || cfResults[0] || null;
-    const googleResponse = googleResults.find((r) => r.Status === 0) || googleResults[0] || null;
-
-    // Normalize
-    const payload: DNSPayload = normalizeDNSResponses(cfResponse, googleResponse, target);
+    const start = Date.now();
+    const host = new URL(target.includes('://') ? target : 'https://'+target).hostname;
+    const replies = await Promise.all(recordTypes.flatMap(recordType =>
+        (Object.keys(DIAGNOSTICS.resolvers) as Array<keyof typeof DIAGNOSTICS.resolvers>).map(async resolver => {
+            const began = Date.now();
+            try {
+                const response = await queryDoH(resolver, host, recordType, logger);
+                return {resolver,recordType,response,latencyMs:Date.now()-began};
+            } catch (error) {
+                return {resolver,recordType,error:String(error),latencyMs:Date.now()-began};
+            }
+        })
+    ));
+    const payload: DNSPayload = normalizeDNSResponses(replies, host);
 
     const evidence: EvidenceCard = {
         id: `dns-${Date.now()}`,
+        observer: 'cloudflare-worker',
         type: 'dns',
         title: `DNS Resolution for ${target}`,
         sources: [
             {
                 provider: 'Cloudflare DoH',
-                endpoint: 'https://cloudflare-dns.com/dns-query',
+                endpoint: DIAGNOSTICS.resolvers.cloudflare,
                 queriedAt: new Date().toISOString(),
             },
             {
                 provider: 'Google DoH',
-                endpoint: 'https://dns.google/resolve',
+                endpoint: DIAGNOSTICS.resolvers.google,
                 queriedAt: new Date().toISOString(),
             },
         ],
@@ -120,6 +112,6 @@ export async function dnsDohTool(input: ToolInput, env: Env, logger: Logger): Pr
         success: true,
         requiresConfirmation: false,
         evidence,
-        metadata: { duration: Date.now() - new Date(evidence.timestamp).getTime(), cached: false },
+        metadata: { duration: Date.now() - start, cached: false },
     };
 }
