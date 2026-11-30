@@ -100,6 +100,7 @@ export const CONFIG = {
 export type AtlasRegionPreset = keyof typeof CONFIG.ATLAS_REGIONS;
 
 export const DIAGNOSTICS = {
+    healthRefreshMs: 60000,
     resolvers: { cloudflare: 'https://cloudflare-dns.com/dns-query', google: 'https://dns.google/resolve' },
     families: ['A', 'AAAA'],
     models: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/meta/llama-4-scout-17b-16e-instruct', '@cf/meta/llama-3.1-8b-instruct-fp8'],

@@ -29,3 +29,6 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: 'apps/worker'
           command: deploy
+
+      - name: Verify deployed Workers AI follow-up
+        run: node scripts/verify-live-ai.mjs https://tracepilot-worker.smah0085.workers.dev

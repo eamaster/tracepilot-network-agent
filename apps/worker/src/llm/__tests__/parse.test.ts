@@ -44,9 +44,9 @@ describe('parseAgentPlan', () => {
         expect(() => parseAgentPlan(input, mockLogger)).toThrow('array with 2 elements');
     });
 
-    it('should reject non-JSON text', () => {
+    it('should preserve a plain-text answer', () => {
         const input = 'This is not JSON';
-        expect(() => parseAgentPlan(input, mockLogger)).toThrow();
+        expect(parseAgentPlan(input, mockLogger)).toEqual({action:'assistant_response',content:input});
     });
 
     it('should handle tool_requests action', () => {

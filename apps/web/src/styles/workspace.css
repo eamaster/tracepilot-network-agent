@@ -1,0 +1,165 @@
+.workspace {
+    display: grid;
+    grid-template-columns: var(--columns);
+    gap: var(--md);
+    align-items: start;
+}
+.segments {
+    display: var(--mobile);
+    position: sticky;
+    top: var(--bar);
+    background: var(--bg);
+    z-index: 2;
+    gap: var(--sm);
+    padding-block: var(--xs);
+}
+.segments button {
+    flex: 1;
+}
+.evidence-pane,
+.conversation-container {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    overflow: hidden;
+}
+.evidence-pane {
+    height: var(--pane-height);
+}
+.conversation-container {
+    height: var(--chat-height);
+    position: sticky;
+    top: calc(var(--bar) + var(--lg));
+}
+.workspace[data-view='diagnostics'] .conversation-container,
+.workspace[data-view='chat'] .evidence-pane {
+    display: var(--desktop);
+}
+.pane-head {
+    padding: var(--md) var(--lg);
+    border-bottom: 1px solid var(--line);
+    flex-wrap: nowrap;
+}
+.pane-head h2 {
+    overflow-wrap: anywhere;
+    margin: 0;
+}
+.symbol {
+    background: var(--inset);
+    color: var(--blue-light);
+}
+.pane-scroll,
+.chat-transcript {
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: var(--lg);
+    min-height: 0;
+    overflow-wrap: anywhere;
+}
+.evidence-tabs {
+    display: flex;
+    gap: var(--xs);
+    overflow: auto;
+    border-bottom: 1px solid var(--line);
+    padding-inline: var(--md);
+    flex-shrink: 0;
+}
+.evidence-tabs button {
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+}
+.evidence-tabs button[aria-pressed='true'] {
+    border-bottom-color: var(--blue);
+}
+.findings {
+    display: grid;
+    grid-template-columns: var(--pair);
+    gap: var(--md);
+}
+.findings section,
+.observation,
+.evidence,
+.message-bubble,
+.confirmation-card {
+    background: var(--inset);
+    border: 1px solid var(--line);
+    padding: var(--md);
+    border-radius: var(--r);
+    margin-block: var(--sm);
+    min-width: 0;
+}
+.summary ul {
+    padding-left: var(--md);
+}
+.summary li {
+    margin-block: var(--sm);
+}
+.chat-transcript {
+    flex: 1;
+}
+.message-bubble.user {
+    margin-left: var(--lg);
+    background: #192f50;
+}
+.message-header,
+.reply-indicator {
+    font: 0.76rem var(--mono);
+    color: var(--blue-light);
+    margin-bottom: var(--sm);
+}
+.message-content {
+    white-space: pre-wrap;
+}
+.reply-action {
+    background: transparent;
+    border: 0;
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+.prompts,
+.composer-container,
+.reply-chip,
+.notice-banner {
+    padding: var(--sm) var(--md);
+}
+.prompts {
+    gap: var(--xs);
+}
+.prompts button {
+    border-radius: var(--pill);
+}
+.composer-container {
+    border-top: 1px solid var(--line);
+    display: flex;
+    gap: var(--sm);
+}
+.composer-input {
+    flex: 1;
+}
+.log-row {
+    font: 0.84rem var(--mono);
+    padding: var(--sm);
+    border-bottom: 1px solid var(--line);
+}
+.observation {
+    overflow: auto;
+}
+.observation table {
+    width: 100%;
+    font: 0.83rem var(--mono);
+    text-align: left;
+}
+.observation td,
+.observation th {
+    padding: var(--sm);
+    border-bottom: 1px solid var(--line);
+}
+.frame {
+    display: inline-block;
+    background: var(--panel);
+    padding: var(--xs) var(--sm);
+    margin: var(--xs);
+    color: var(--blue-light);
+}

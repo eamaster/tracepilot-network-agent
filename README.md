@@ -26,7 +26,7 @@ npx --no-install tracepilot-capture analyze capture.pcapng --target example.com 
 ```
 
 1. Save a short capture covering the failed connection. The helper accepts readable .pcap, .pcapng and .cap files. It runs TShark once with name resolution disabled. Set TSHARK_PATH to the executable's full path if it is outside PATH.
-2. In a new diagnostic, select **Attach Local Capture** and choose **summary.json**. Review the device label, time window, DNS/TCP/TLS counts and exact JSON. Cancel discards the preview. Confirm stages the summary until you submit the target.
+2. In the diagnostic command bar, select **Attach Capture** and choose **summary.json**. Review the device label, time window, DNS/TCP/TLS counts and exact JSON. Cancel discards the preview. Confirm stages the summary until you submit the target.
 3. Enter the same hostname or IP and send the run. The comparison identifies the first supported difference in protocol order. Open a packet evidence card, copy its Wireshark filter and paste it into the display-filter bar of the original capture.
 
 Without --out the helper prints JSON to stdout. Output files are created exclusively, so choose a new filename on each export. Without --target the summary can include multiple destinations. Prefer a target filter to reduce both unrelated traffic and the metadata you disclose. For hostnames, TCP correlation needs a matching visible DNS answer or server name. An empty result can mean that the capture lacks sufficient identifying evidence.
@@ -62,6 +62,10 @@ npm run dev:web
 
 Open http://localhost:5173/tracepilot-network-agent/. The Vite base path matches this repository's GitHub Pages project.
 
+## Diagnostic workspace
+
+Enter a target in the command bar or select an example. At desktop widths of 1024 px and above the evidence and copilot panes scroll independently. Smaller screens switch between Diagnostics and AI Chat. Open an evidence tab to inspect its sources, use Actions for report export or confirmed deep checks, and use New Run to reset the session.
+
 ## Workers AI
 
 The existing Worker uses its native AI binding for agent planning and synthesis. The playbook and deterministic capture comparison remain available if inference fails. Capture runs compute the comparison before requesting an explanation. Model output is an interpretation of the observations.
@@ -72,7 +76,9 @@ The existing Worker uses its native AI binding for agent planning and synthesis.
 | AI_MODEL_FALLBACK | @cf/meta/llama-4-scout-17b-16e-instruct |
 | AI_MODEL_LIGHT | @cf/meta/llama-3.1-8b-instruct-fp8 |
 
-The fallback chain handles transient capacity, timeout and unavailable-model errors. A daily-quota error stops further attempts. Prompts use bounded evidence and conversation history, temperature 0.1, and a 640-token output limit. The free allocation is account-wide. These limits reduce usage but do not impose an account-wide billing ceiling on a paid plan. Check model availability before rollout; Cloudflare marks the configured light model deprecated. Model IDs can be changed in Wrangler variables without editing the client. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) · [Light model status](https://developers.cloudflare.com/workers-ai/models/llama-3.1-8b-instruct-fp8/)
+The header reads /api/health (also available at /health). AI Ready means the binding is configured. Only a completed AI turn verifies inference. The manual Worker deployment workflow now follows a completed example.com diagnostic with a real AI request and checks its answer for a unique marker. This consumes inference quota. To repeat that check, run `node scripts/verify-live-ai.mjs https://tracepilot-worker.smah0085.workers.dev`.
+
+Planning and synthesis accept native text, structured JSON plans, and compatible choices responses. Failure codes distinguish missing_binding, model_error, parse_error, rate_limited, and timeout. The fallback chain handles transient capacity, timeout and unavailable-model errors. A daily-quota error stops further attempts. Prompts use bounded evidence and conversation history, temperature 0.1, and a 640-token output limit. The free allocation is account-wide. These limits reduce usage but do not impose an account-wide billing ceiling on a paid plan. Check model availability before rollout; Cloudflare marks the configured light model deprecated. Model IDs can be changed in Wrangler variables without editing the client. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) · [Light model status](https://developers.cloudflare.com/workers-ai/models/llama-3.1-8b-instruct-fp8/)
 
 ## Repository and API
 

@@ -7,22 +7,22 @@ import { API_BASE_URL } from './api.js';
  */
 export async function* sendChatMessageStreaming(
     symptom: string,
-    sessionId?: string, localCapture?:LocalCaptureSummary
+    sessionId?: string,
+    localCapture?: LocalCaptureSummary,
 ): AsyncGenerator<ChatEvent> {
-    const response = await fetch(`${API_BASE_URL}/api/chat?stream=1`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-            symptom,
-            mode: 'playbook', localCapture,
-            sessionId,
-        }),
-    });
+    yield* streamChat({ mode: 'playbook', symptom, sessionId, localCapture });
+}
 
+async function* streamChat(payload: unknown): AsyncGenerator<ChatEvent> {
+    const response = await fetch(API_BASE_URL + '/api/chat?stream=1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
     if (!response.ok) {
-        throw new Error((await response.json().catch(()=>({}))).error || 'Request failed: '+response.status);
+        throw new Error(
+            (await response.json().catch(() => ({}))).error || 'Request failed: ' + response.status,
+        );
     }
 
     const reader = response.body!.getReader();
@@ -72,48 +72,5 @@ export async function* sendAgentMessageStreaming(params: {
     runId?: string;
     confirmedTools?: string[];
 }): AsyncGenerator<ChatEvent> {
-    const response = await fetch(`${API_BASE_URL}/api/chat?stream=1`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            mode: 'agent',
-            sessionId: params.sessionId,
-            message: params.message,
-            runId: params.runId,
-            confirmedTools: params.confirmedTools,
-        }),
-    });
-
-    if (!response.ok || !response.body) {
-        throw new Error(`Agent streaming failed: ${response.statusText}`);
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    try {
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n\n');
-            buffer = lines.pop() || '';
-
-            for (const line of lines) {
-                if (!line.trim() || !line.startsWith('data: ')) continue;
-
-                const data = line.slice(6);
-                try {
-                    const event = JSON.parse(data) as ChatEvent;
-                    yield event;
-                } catch (error) {
-                    console.error('Failed to parse agent SSE event:', data, error);
-                }
-            }
-        }
-    } finally {
-        reader.releaseLock();
-    }
+    yield* streamChat({ mode: 'agent', ...params });
 }

@@ -7,7 +7,16 @@ describe('Deep Confirm Integration Tests', () => {
     const worker={fetch:(url:string,init?:RequestInit)=>runtime.dispatchFetch(url,init as any)};
 
     beforeAll(async()=>{
-        const bundle=await build({entryPoints:['src/index.ts'],bundle:true,write:false,format:'esm',
+        const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
+import worker from './src/index.ts';
+export default {fetch(req,env,ctx){
+    env.AI={run:async(model,input)=>{
+        if(!input.messages.some(m=>m.content.includes('whats problem')) ||
+           !input.messages.some(m=>m.content.includes('google.com')))throw Error('Missing run context');
+        return {choices:[{message:{content:'The fixture observed HTTP 200 from the external Worker.'}}]};
+    }};
+    return worker.fetch(req,env,ctx);
+}};`},bundle:true,write:false,format:'esm',
             platform:'browser',external:['cloudflare:sockets']});
         runtime=new Miniflare({modules:true,script:bundle.outputFiles[0].text,
             compatibilityDate:'2023-12-18',kvNamespaces:['KV'],
@@ -25,6 +34,16 @@ describe('Deep Confirm Integration Tests', () => {
     },30000);
     afterAll(async()=>{await runtime?.dispose();});
 
+    it.each([false,true])('answers a follow-up from a completed diagnostic (stream=%s)',async(stream)=>{
+        const headers={'Content-Type':'application/json'};
+        const sessionId='followup-'+stream;
+        const run=await (await worker.fetch('http://localhost/api/chat',{method:'POST',headers,body:JSON.stringify({mode:'playbook',symptom:'google.com',sessionId})})).json() as {runId:string};
+        const res=await worker.fetch('http://localhost/api/chat'+(stream?'?stream=1':''),{method:'POST',headers,body:JSON.stringify({mode:'agent',runId:run.runId,sessionId,message:'whats problem'})});
+        expect(res.status).toBe(200);expect(await res.text()).toContain('The fixture observed HTTP 200 from the external Worker.');
+    });
+    it('reports binding readiness and model on both health routes',async()=>{
+        for(const path of ['/health','/api/health'])expect(await (await worker.fetch('http://localhost'+path)).json()).toMatchObject({status:'ok',aiAvailable:true,aiModel:expect.any(String)});
+    });
     const localCapture={schemaVersion:1,captureTool:'tshark',observationPoint:'Laptop',targetFilter:'google.com',
         totalFramesInspected:3,timeWindow:{startIso:'2025-01-01T00:00:00.000Z',endIso:'2025-01-01T00:00:00.000Z',durationMs:0},
         findings:[{category:'dns',frameNumbers:[1],timestampIso:'2025-01-01T00:00:00.000Z',observationPoint:'Laptop',

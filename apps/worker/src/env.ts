@@ -14,7 +14,7 @@ const EnvSchema = z.object({
 
     // Optional secrets (graceful degradation)
     KV: z.any().optional(), // KV Namespace for caching
-    AI: z.custom<{run:(model:string,input:unknown,options?:unknown)=>Promise<{response?:unknown}>}>().optional(),
+    AI: z.custom<Ai>().optional(),
     AI_MODEL_PRIMARY:z.string().optional(), AI_MODEL_FALLBACK:z.string().optional(), AI_MODEL_LIGHT:z.string().optional(),
     RIPE_ATLAS_KEY: z.string().optional(), // Optional RIPE Atlas key for deep diagnostics
     UPTIMEROBOT_KEY: z.string().optional(), // Optional UptimeRobot key for uptime checks
