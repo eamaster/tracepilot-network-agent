@@ -1,3 +1,4 @@
+import { BrandMark } from './BrandMark';
 import type { DiagnosticSession } from '../hooks/useDiagnosticSession';
 import type { EvidenceCard } from '@tracepilot/shared';
 import { Comparison, Observation } from './capture/Observation';
@@ -28,7 +29,7 @@ export function EvidenceTabs({ session: s }: { session: DiagnosticSession }) {
     return (
         <section className="evidence-pane">
             <header className="pane-head">
-                <div className="symbol">⌁</div>
+                <BrandMark />
                 <div>
                     <small>Diagnostic run</small>
                     <h2>{currentTarget || result?.target || 'Collecting evidence'}</h2>
