@@ -1,3 +1,4 @@
+import { BrandMark } from './BrandMark';
 import { useState } from 'react';
 import type { DiagnosticSession } from '../hooks/useDiagnosticSession';
 import { CaptureAttachModal } from './capture/CaptureAttachModal';
@@ -16,12 +17,7 @@ export function CommandBar({ session: s }: { session: DiagnosticSession }) {
         <section className="command">
             {!active && (
                 <header className="hero">
-                    <div className="signal" aria-hidden="true">
-                        <i />
-                        <i />
-                        <i />
-                        <b>⌁</b>
-                    </div>
+                    <BrandMark />
                     <h1>Network diagnostics</h1>
                     <p>
                         Trace a connection from DNS to HTTP. Compare what the edge sees with your own

@@ -1,3 +1,4 @@
+import { BrandMark } from './BrandMark';
 import { useEffect, useState } from 'react';
 import { HealthSchema, type WorkerHealth, DIAGNOSTICS } from '@tracepilot/shared';
 import type { DiagnosticSession } from '../hooks/useDiagnosticSession';
@@ -41,9 +42,7 @@ export function Header({
         <header className="masthead">
             <div className="mast-inner">
                 <div className="brand">
-                    <span className="brand-mark" aria-hidden="true">
-                        ⌁
-                    </span>
+                    <BrandMark />
                     TracePilot
                 </div>
                 <div className="status-group">

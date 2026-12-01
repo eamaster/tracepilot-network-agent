@@ -118,7 +118,13 @@ a {
     font-weight: 750;
     letter-spacing: -1px;
 }
-.brand-mark,
+.brand-mark {
+    display: block;
+    width: var(--mark-size, 2.125rem);
+    aspect-ratio: 1;
+    flex: none;
+}
+
 .symbol {
     display: grid;
     place-items: center;
