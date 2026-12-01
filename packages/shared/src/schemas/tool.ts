@@ -56,3 +56,5 @@ export type ToolInput = z.infer<typeof ToolInputSchema>;
 export type ToolOutput = z.infer<typeof ToolOutputSchema>;
 export type ToolCall = z.infer<typeof ToolCallSchema>;
 export type ToolDefinition = z.infer<typeof ToolDefinitionSchema>;
+
+export type ToolMeta=Pick<ToolDefinition,'name'|'description'|'category'|'estimatedDuration'|'requiresSecret'>;

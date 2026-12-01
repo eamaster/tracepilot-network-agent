@@ -1,36 +1,12 @@
+import type {ChatResponse,ToolMeta} from '@tracepilot/shared';
+export type {ChatResponse,ToolMeta} from '@tracepilot/shared';
 /**
  * API client for worker endpoints
  */
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8787';
 
-export interface ChatResponse {
-    runId: string;
-    target?: string; // Optional target for tracking
-    messages: Array<{
-        role: string;
-        content: string;
-        timestamp: string;
-    }>;
-    evidence: any[];
-    summary: {
-        whatChecked: string[];
-        whatFound: string[];
-        nextSteps: string[];
-    };
-}
 
-/**
- * Tool metadata (subset of ToolDefinition returned by /api/tools)
- * /api/tools does not return inputSchema, so we use a narrower type
- */
-export interface ToolMeta {
-    name: string;
-    description: string;
-    category: 'default' | 'deep';
-    estimatedDuration?: number;
-    requiresSecret?: string;
-}
 
 export async function sendChatMessage(symptom: string, sessionId?: string): Promise<ChatResponse> {
     const response = await fetch(`${API_BASE_URL}/api/chat`, {

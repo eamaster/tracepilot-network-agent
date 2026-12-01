@@ -1,3 +1,5 @@
+import {selectedModels} from './llm/client.js';
+import {AiError} from './llm/errors.js';
 import {readChat} from './capture/ingest.js';
 import type { Env } from './env.js';
 import { validateEnv } from './env.js';
@@ -255,7 +257,7 @@ export default {
                     status: 200,
                     headers: { 'Content-Type': 'application/json' }
                 });
-            } else if (path === '/api/health' && request.method === 'GET') {
+            } else if ((path === '/api/health'||path === '/health') && request.method === 'GET') {
                 response = await handleHealth(env, logger);
             } else if (path === '/api/chat' && request.method === 'POST') {
                 // Rate limit check
@@ -284,7 +286,7 @@ export default {
         } catch (error) {
             logger.error('Request handler error', { path, error: String(error) });
 
-            response = new Response(JSON.stringify({ error: 'Internal server error' }), {
+            response = error instanceof AiError ? Response.json({error:error.message,code:error.code},{status:error.code==='rate_limited'?429:503}) : new Response(JSON.stringify({ error: 'Internal server error' }), {
                 status: 500,
                 headers: { 'Content-Type': 'application/json' },
             });
@@ -301,12 +303,14 @@ export default {
 /**
  * GET /api/health
  */
-async function handleHealth(_env: Env, logger: Logger): Promise<Response> {
+async function handleHealth(env: Env, logger: Logger): Promise<Response> {
     logger.info('Health check');
 
     return new Response(
         JSON.stringify({
             status: 'ok',
+            aiAvailable:typeof env.AI?.run==='function',
+            aiModel:selectedModels(env)[0],
             version: '1.0.0',
             mode: 'playbook',
             timestamp: new Date().toISOString(),

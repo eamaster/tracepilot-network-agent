@@ -49,3 +49,7 @@ export { parseTarget } from './target.js';
 export { DIAGNOSTICS,CAPTURE_UI } from './config.js';
 export * from './observations.js';
 export * from './schemas/capture.js';
+export {AiFailureSchema, HealthSchema, type AiFailure, type WorkerHealth} from './schemas/api.js';
+
+export type {ChatResponse} from './schemas/api.js';
+export type {ToolMeta} from './schemas/tool.js';

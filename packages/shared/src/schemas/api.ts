@@ -194,3 +194,10 @@ export type ChatEvent = z.infer<typeof ChatEventSchema>;
 export type Run = z.infer<typeof RunSchema>;
 export type ConfirmationRequest = z.infer<typeof ConfirmationRequestSchema>;
 export type AgentPlan = z.infer<typeof AgentPlanSchema>;
+
+export const AiFailureSchema=z.enum(['missing_binding','model_error','parse_error','rate_limited','timeout']);
+export type AiFailure=z.infer<typeof AiFailureSchema>;
+export const HealthSchema=z.object({status:z.literal('ok'),aiAvailable:z.boolean().optional().default(false),aiModel:z.string().nullable().optional().default(null)});
+export type WorkerHealth=z.infer<typeof HealthSchema>;
+
+export type ChatResponse = {runId:string;target?:string;messages:Run['messages'];evidence:Run['evidence'];summary:NonNullable<Run['summary']>};

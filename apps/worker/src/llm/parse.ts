@@ -5,8 +5,9 @@ import { AgentPlanSchema, type AgentPlan } from '@tracepilot/shared';
  * Parse LLM output and validate against AgentPlanSchema
  * Handles various LLM output formats robustly
  */
-export function parseAgentPlan(rawOutput: string, logger: Logger): AgentPlan {
+export function parseAgentPlan(rawOutput: unknown, logger: Logger): AgentPlan {
     // Extract JSON from markdown code blocks if present
+    if (typeof rawOutput !== 'string') return AgentPlanSchema.parse(rawOutput);
     let jsonStr = rawOutput.trim();
     const codeBlockMatch = jsonStr.match(/```(?:json)?\s*\n?([\s\S]*?)\n?```/);
     if (codeBlockMatch) {
@@ -14,6 +15,8 @@ export function parseAgentPlan(rawOutput: string, logger: Logger): AgentPlan {
     }
 
     try {
+        if (!jsonStr) throw new Error('Empty answer');
+        if (!/^[{[]/.test(jsonStr)) return { action: 'assistant_response', content: jsonStr };
         let parsed = JSON.parse(jsonStr);
 
         // Handle array wrapper (common LLM quirk)
@@ -24,9 +27,8 @@ export function parseAgentPlan(rawOutput: string, logger: Logger): AgentPlan {
                 logger.warn('LLM returned array wrapper, unwrapping single element');
                 parsed = parsed[0];
             } else {
-                const preview = JSON.stringify(parsed).substring(0, 200);
                 throw new Error(
-                    `LLM returned array with ${parsed.length} elements; expected single plan object. First 200 chars: ${preview}`
+                    `LLM returned array with ${parsed.length} elements; expected single plan object.`,
                 );
             }
         }
@@ -37,7 +39,7 @@ export function parseAgentPlan(rawOutput: string, logger: Logger): AgentPlan {
     } catch (error) {
         logger.error('Failed to parse LLM output', {
             error: String(error),
-            outputLength: rawOutput.length, // Log first 500 chars
+            outputLength: rawOutput.length,
         });
         throw new Error(`LLM output validation failed: ${error}`);
     }
