@@ -1,6 +1,6 @@
 .landing {
     max-width: 1160px;
-    min-height: calc(100dvh - 135px);
+    padding-block-end: 0;
 }
 .hero {
     text-align: center;

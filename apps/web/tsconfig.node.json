@@ -1,12 +1,15 @@
 {
     "compilerOptions": {
         "composite": true,
+        "resolveJsonModule": true,
         "skipLibCheck": true,
         "module": "ESNext",
         "moduleResolution": "bundler",
         "allowSyntheticDefaultImports": true
     },
     "include": [
-        "vite.config.ts"
+        "vite.config.ts",
+        "projectLinks.ts",
+        "../../package.json"
     ]
 }

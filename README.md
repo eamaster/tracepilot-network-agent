@@ -104,7 +104,18 @@ npm run build
 (cd apps/worker && npx --no-install wrangler deploy --dry-run)
 ```
 
+The support browser test runs on CI with the runner’s Chrome. To run it locally, set `CHROME_PATH` to the full path of a Chrome or Chromium executable before running `npm test`. The test intercepts external requests. It never submits a payment or stars a repository.
+
 The frontend deploy workflow publishes to this repository's existing **GitHub Pages** site. Its build targets https://tracepilot-worker.smah0085.workers.dev. The manual Worker deploy workflow runs Wrangler from apps/worker against **tracepilot-worker**. Its KV binding points to the existing production namespace and AI is a native binding. Deploy the compatible Worker before publishing a frontend that submits capture summaries. See the [deployment guide](apps/worker/DEPLOYMENT.md).
+
+## Support this project
+
+If TracePilot helped you diagnose a connection problem, you can support its development in two ways.
+
+- ⭐ [Star on GitHub](https://github.com/eamaster/tracepilot-network-agent) to help others discover TracePilot.
+- ❤️ [Support this project](https://nowpayments.io/donation/hesam_innovation) with an optional contribution. Choose the amount on NOWPayments, which lists **Dreamwebapp** as the recipient.
+
+All diagnostic tools remain available without contributing. Contributions do not guarantee features or services.
 
 ## Attribution
 

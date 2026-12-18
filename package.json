@@ -21,7 +21,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/YOUR_USERNAME/tracepilot-network-agent.git"
+    "url": "https://github.com/eamaster/tracepilot-network-agent"
   },
   "keywords": [
     "network",
@@ -31,5 +31,9 @@
     "cloudflare-workers"
   ],
   "author": "",
-  "license": "MIT"
+  "license": "MIT",
+  "funding": {
+    "type": "individual",
+    "url": "https://nowpayments.io/donation/hesam_innovation"
+  }
 }
