@@ -1,0 +1,104 @@
+.project-support {
+    display: flex;
+    gap: var(--sm);
+    flex-wrap: wrap;
+    flex-direction: var(--command);
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+}
+.support-action {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--sm);
+    text-decoration: none;
+    text-align: start;
+    color: var(--text);
+    background: var(--inset);
+}
+button.support-action {
+    grid-template-columns: auto minmax(0, 1fr);
+}
+.support-action.donation {
+    --accent: var(--green);
+}
+.support-action.repository {
+    --accent: var(--amber);
+}
+.support-action svg {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+.support-action svg + svg {
+    stroke: var(--muted);
+}
+.project-support .support-action:is(:hover, :focus-visible):not([aria-disabled]) {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+.support-action:active:not([aria-disabled]) {
+    background: var(--line);
+}
+.project-support .support-action[aria-disabled] {
+    --accent: var(--muted);
+    color: var(--muted);
+    border-style: dashed;
+    cursor: not-allowed;
+}
+.project-support [role='status'] {
+    color: var(--amber);
+    flex-basis: 100%;
+}
+.project-support dialog {
+    width: 480px;
+    max-width: 94vw;
+    max-height: 94dvh;
+    padding: clamp(var(--md), 4vw, var(--lg));
+    overscroll-behavior: contain;
+}
+.project-support form {
+    display: grid;
+    gap: var(--md);
+}
+.project-support header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sm);
+}
+.project-support h2 {
+    margin: 0;
+    line-height: 1.25;
+}
+.project-support header button {
+    min-width: 44px;
+    padding: 0;
+    font-size: 1.4rem;
+}
+.project-support dialog .support-action {
+    padding: var(--md);
+    color: var(--accent);
+    font-size: 1rem;
+}
+.support-action span {
+    grid-column: 2 / -1;
+    margin-block-start: var(--xs);
+    font-size: 0.875rem;
+    font-weight: 400;
+    color: var(--muted);
+    text-wrap: pretty;
+}
+@media (max-width: 639px) {
+    .project-support {
+        width: 100%;
+    }
+    .project-support form {
+        gap: var(--sm);
+    }
+    .project-support dialog .support-action {
+        padding: var(--sm);
+    }
+}

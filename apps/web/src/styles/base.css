@@ -17,7 +17,8 @@ summary,
 .drop-zone {
     cursor: pointer;
 }
-button {
+button,
+.support-action {
     border: 1px solid var(--line);
     background: var(--panel);
     color: var(--text);
@@ -36,6 +37,7 @@ button:disabled {
     cursor: default;
 }
 button:focus-visible,
+a:focus-visible,
 input:focus-visible,
 summary:focus-visible,
 .drop-zone:focus-within {
@@ -162,21 +164,37 @@ a {
 [role='alert'] {
     color: var(--rose);
 }
+#root {
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+}
 main {
+    width: 100%;
     max-width: 1600px;
-    margin: auto;
+    margin-inline: auto;
     padding: var(--lg) var(--pad);
 }
 .footer {
+    margin-block-start: auto;
     border-top: 1px solid var(--line);
     padding: var(--md) var(--pad);
     font-size: 0.76rem;
 }
 .footer-content {
+    max-width: 1600px;
+    margin-inline: auto;
     display: flex;
+    align-items: center;
     justify-content: space-between;
     gap: var(--md);
     flex-wrap: wrap;
+}
+.footer-content > div:first-child {
+    flex: 1 1 16rem;
+}
+.footer p {
+    margin: 0;
 }
 .primary,
 .composer-submit {
