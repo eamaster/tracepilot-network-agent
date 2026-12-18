@@ -1,3 +1,5 @@
+import {userAgent} from '../version.js';
+import { targetURL } from '@tracepilot/shared';
 import type { Env } from '../env.js';
 import type { Logger } from '../middleware/logging.js';
 import type { ToolHandler } from './registry.js';
@@ -50,7 +52,7 @@ export async function startSSLLabsJob(host: string, _env: Env, logger: Logger): 
 
     try {
         const response = await boundedFetch(apiUrl, {
-            headers: { 'User-Agent': 'TracePilot/1.0' },
+            headers: { 'User-Agent': userAgent },
         }, 15000); // 15s timeout
 
         // Check for transient HTTP errors - do NOT throw, return placeholder for retry
@@ -99,7 +101,7 @@ export async function checkSSLLabsStatus(
 
     try {
         const response = await boundedFetch(apiUrl, {
-            headers: { 'User-Agent': 'TracePilot/1.0' },
+            headers: { 'User-Agent': userAgent },
         }, 10000); // 10s timeout
 
         // Handle transient failures as pending (will retry)
@@ -178,7 +180,7 @@ export async function checkSSLLabsStatus(
  */
 function extractHost(target: string): string | null {
     try {
-        const url = new URL(target.startsWith('http') ? target : `https://${target}`);
+        const url = targetURL(target);
         return url.hostname;
     } catch {
         // Try as raw domain

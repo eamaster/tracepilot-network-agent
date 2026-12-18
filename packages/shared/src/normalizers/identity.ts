@@ -24,7 +24,7 @@ interface CymruResponse {
 
 interface RIPEStatResponse {
     data?: {
-        asns?: Array<{ asn: number; holder?: string }>;
+        asns?: Array<number | string | { asn: number; holder?: string }>;
         prefix?: string;
         location?: { country?: string };
     };
@@ -37,7 +37,7 @@ export function mergeIdentityData(
     ip: string
 ): IdentityPayload {
     const provenance: Record<string, string> = {};
-    let degraded = false;
+    const degraded = !ipinfoData || !cymruData?.asn || !ripestatData?.data;
 
     // Parse geo from IPInfo
     const geo: IdentityPayload['geo'] = {};
@@ -77,25 +77,24 @@ export function mergeIdentityData(
 
     // Team Cymru ASN (more authoritative for ASN mapping)
     if (cymruData?.asn) {
+        if (asn.number !== cymruData.asn) delete asn.name;
         asn.number = cymruData.asn;
         provenance.asn = provenance.asn ? `${provenance.asn}, Cymru` : 'Cymru';
         if (cymruData.asName) {
             asn.name = cymruData.asName;
             provenance.asnName = 'Cymru';
         }
-    } else if (cymruData !== null && !cymruData.asn) {
-        // Cymru was queried but failed
-        degraded = true;
     }
 
     // RIPEstat ASN (additional context)
     if (ripestatData?.data?.asns?.[0]) {
-        const ripeAsn = ripestatData.data.asns[0];
-        if (!asn.number) {
+        const first = ripestatData.data.asns[0];
+        const ripeAsn = typeof first === 'object' ? first : {asn:Number(first)};
+        if (!asn.number && Number.isInteger(ripeAsn.asn) && ripeAsn.asn > 0) {
             asn.number = ripeAsn.asn;
             provenance.asn = 'RIPEstat';
         }
-        if (ripeAsn.holder && !asn.org) {
+        if (asn.number === ripeAsn.asn && ripeAsn.holder && !asn.org) {
             asn.org = ripeAsn.holder;
             provenance.asnOrg = 'RIPEstat';
         }

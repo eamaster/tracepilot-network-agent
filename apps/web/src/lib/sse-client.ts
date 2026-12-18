@@ -1,76 +1,38 @@
-import type { LocalCaptureSummary, ChatEvent } from '@tracepilot/shared';
-import { API_BASE_URL } from './api.js';
+import type { ChatRequest, ChatEvent } from '@tracepilot/shared';
+import { request } from './api';
 
-/**
- * SSE client for streaming chat (playbook mode)
- * Yields ChatEvent objects as they arrive
- */
-export async function* sendChatMessageStreaming(
-    symptom: string,
-    sessionId?: string,
-    localCapture?: LocalCaptureSummary,
-): AsyncGenerator<ChatEvent> {
-    yield* streamChat({ mode: 'playbook', symptom, sessionId, localCapture });
-}
-
-async function* streamChat(payload: unknown): AsyncGenerator<ChatEvent> {
-    const response = await fetch(API_BASE_URL + '/api/chat?stream=1', {
+export async function* streamChat(payload: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatEvent> {
+    const response = await request('chat?stream=1', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal,
     });
-    if (!response.ok) {
-        throw new Error(
-            (await response.json().catch(() => ({}))).error || 'Request failed: ' + response.status,
-        );
-    }
-
-    const reader = response.body!.getReader();
+    if (!response.body) throw new Error('No response stream. Please retry.');
+    const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-
     try {
         while (true) {
             const { done, value } = await reader.read();
-
-            if (done) break;
-
-            buffer += decoder.decode(value, { stream: true });
-
-            // Split by SSE event delimiter
-            const lines = buffer.split('\n\n');
-            buffer = lines.pop() || ''; // Keep incomplete event in buffer
-
-            for (const line of lines) {
-                if (!line.trim() || line.startsWith(':')) {
-                    // Skip empty lines and comments
-                    continue;
-                }
-
-                if (line.startsWith('data: ')) {
-                    const json = line.slice(6); // Remove "data: " prefix
-                    try {
-                        const event = JSON.parse(json) as ChatEvent;
-                        yield event;
-                    } catch (error) {
-                        console.error('Failed to parse SSE event:', json, error);
-                    }
-                }
+            buffer += decoder.decode(value, { stream: !done });
+            const frames = buffer.split(/\r?\n\r?\n/);
+            buffer = done ? '' : frames.pop()!;
+            for (const frame of frames) {
+                const data = frame
+                    .split(/\r?\n/)
+                    .filter((line) => line.startsWith('data:'))
+                    .map((line) => line.slice(5).trimStart())
+                    .join('\n');
+                if (!data) continue;
+                const event: ChatEvent = JSON.parse(data);
+                if (event.type === 'error') throw new Error(event.data.message);
+                yield event;
             }
+            if (done) break;
         }
     } finally {
+        await reader.cancel().catch(() => {});
         reader.releaseLock();
     }
-}
-
-/**
- * Stream agent mode messages (multi-turn conversation)
- */
-export async function* sendAgentMessageStreaming(params: {
-    sessionId: string;
-    message: string;
-    runId?: string;
-    confirmedTools?: string[];
-}): AsyncGenerator<ChatEvent> {
-    yield* streamChat({ mode: 'agent', ...params });
 }

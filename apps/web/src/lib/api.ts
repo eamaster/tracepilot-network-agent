@@ -1,99 +1,31 @@
-import type {ChatResponse,ToolMeta} from '@tracepilot/shared';
-export type {ChatResponse,ToolMeta} from '@tracepilot/shared';
-/**
- * API client for worker endpoints
- */
-
+import type { Run, ToolMeta } from '@tracepilot/shared';
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8787';
 
-
-
-export async function sendChatMessage(symptom: string, sessionId?: string): Promise<ChatResponse> {
-    const response = await fetch(`${API_BASE_URL}/api/chat`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-            symptom,
-            mode: 'playbook',
-            sessionId, // Include sessionId if provided for session seeding
-        }),
-    });
-
-    if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || 'Chat request failed');
+export async function request(path: string, options: RequestInit = {}) {
+    const res = await fetch(API_BASE_URL + '/api/' + path, { cache: 'no-store', ...options });
+    if (!res.ok) {
+        const { error } = await res.json().catch(() => ({}));
+        throw new Error(
+            typeof error === 'string' ? error : 'Request failed (HTTP ' + res.status + '). Please retry.',
+        );
     }
-
-    return await response.json();
+    return res;
 }
 
-export async function getRun(runId: string): Promise<any> {
-    const response = await fetch(`${API_BASE_URL}/api/run/${runId}`);
-
-    if (!response.ok) {
-        throw new Error('Failed to fetch run');
-    }
-
-    return await response.json();
+export async function getRun(id: string, signal: AbortSignal): Promise<Run> {
+    return (await request('run/' + encodeURIComponent(id), { signal })).json();
 }
 
-export async function getReport(runId: string): Promise<string> {
-    const response = await fetch(`${API_BASE_URL}/api/report/${runId}`);
-
-    if (!response.ok) {
-        const text = await response.text().catch(() => '');
-        throw new Error(`Report fetch failed: ${response.status} ${response.statusText} ${text}`);
-    }
-
-    return await response.text();
+export async function getTools(signal: AbortSignal): Promise<ToolMeta[]> {
+    return (await (await request('tools', { signal })).json()).tools;
 }
 
-export async function getTools(): Promise<ToolMeta[]> {
-    const response = await fetch(`${API_BASE_URL}/api/tools`);
-
-    if (!response.ok) {
-        const text = await response.text().catch(() => '');
-        throw new Error(`Tools fetch failed: ${response.status} ${response.statusText} ${text}`);
-    }
-
-    const data = await response.json();
-    return data.tools || [];
-}
-
-/**
- * Send agent mode message (multi-turn conversation)
- */
-export async function sendAgentMessage(params: {
-    sessionId: string;
-    message: string;
-    runId?: string;
-    confirmedTools?: string[];
-}): Promise<{
-    sessionId: string;
-    response: string;
-    evidence?: any[];
-    needsConfirmation?: {
-        tools: string[];
-        reason: string;
-    };
-}> {
-    const response = await fetch(`${API_BASE_URL}/api/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            mode: 'agent',
-            sessionId: params.sessionId,
-            message: params.message,
-            runId: params.runId,
-            confirmedTools: params.confirmedTools,
-        }),
-    });
-
-    if (!response.ok) {
-        throw new Error(`Agent request failed: ${response.statusText}`);
-    }
-
-    return await response.json();
+export async function getReport(id: string) {
+    const markdown = await (await request('report/' + encodeURIComponent(id))).text();
+    const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'TracePilot-' + id + '.md';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

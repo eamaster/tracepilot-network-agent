@@ -1,93 +1,133 @@
-import { BrandMark } from './BrandMark';
-import { useState } from 'react';
 import type { DiagnosticSession } from '../hooks/useDiagnosticSession';
 import { CaptureAttachModal } from './capture/CaptureAttachModal';
-const checks = [
-    ['DNS', 'Resolver comparison', 'Compare IPv4 and IPv6 answers from public resolvers.'],
-    ['HTTP', 'Endpoint reachability', 'Inspect response status, redirects and timing.'],
-    ['ASN', 'Network identity', 'Identify the network and provider behind a target.'],
-    ['PCAP', 'Local capture', 'Compare packet-level evidence with the external view.'],
+import { Icon, type SymbolName } from './Icon';
+import { NetworkGlobe } from './NetworkGlobe';
+
+const checks: [SymbolName, string, string][] = [
+    ['globe', 'DNS answers', 'Compare IPv4 and IPv6 records from Cloudflare and Google.'],
+    ['pulse', 'HTTP response', 'Check the status, first redirect and time to receive headers.'],
+    ['network', 'Network owner', 'Find the provider and network behind a public IP address.'],
+    ['route', 'Local capture', 'Compare Wireshark frames with the external checks.'],
 ];
-export function CommandBar({ session: s }: { session: DiagnosticSession }) {
-    const active = s.state.phase !== 'idle' || !!s.state.result;
-    const [target, setTarget] = useState('');
-    const disabled = s.state.phase.startsWith('running') || s.state.phase === 'awaiting_confirmation';
-    const value = active ? target : s.state.composerText;
+
+export function CommandBar({ session: s, active }: { session: DiagnosticSession; active: boolean }) {
+    const disabled = s.busy || !!s.state.confirmation;
     return (
-        <section className="command">
+        <section className="command" aria-label="Run diagnostics">
             {!active && (
-                <header className="hero">
-                    <BrandMark />
-                    <h1>Network diagnostics</h1>
-                    <p>
-                        Trace a connection from DNS to HTTP. Compare what the edge sees with your own
-                        capture.
-                    </p>
-                </header>
+                <div className="hero">
+                    <div className="lead">
+                        <div className="eyebrow">
+                            <Icon name="pulse" /> Network diagnostics
+                        </div>
+                        <h1>
+                            Trace a connection<span>.</span>
+                        </h1>
+                        <p>
+                            Check a site from Cloudflare, then compare what happened on your device with a
+                            Wireshark capture.
+                        </p>
+                    </div>
+                    <NetworkGlobe />
+                </div>
             )}
             <div className="launch-card">
-                <label htmlFor="target">Diagnostic target</label>
                 <div className="launch-row">
                     <form
+                        id="run-check"
                         onSubmit={(e) => {
                             e.preventDefault();
-                            void s.diagnose(value);
+                            void s.diagnose();
                         }}
                     >
-                        <input
-                            id="target"
-                            ref={active ? undefined : s.inputRef}
-                            placeholder="Enter domain, IP, or URL…"
-                            value={value}
-                            onChange={(e) =>
-                                active
-                                    ? setTarget(e.target.value)
-                                    : s.dispatch({ type: 'SET_COMPOSER_TEXT', text: e.target.value })
-                            }
-                        />
-                        <button className="primary" disabled={disabled || !value.trim()}>
-                            Diagnose →
-                        </button>
+                        <label className="target-field">
+                            <Icon name="globe" size={22} />
+                            <input
+                                id="target"
+                                ref={s.targetRef}
+                                aria-label="Diagnostic target"
+                                value={s.input}
+                                maxLength={500}
+                                placeholder="Domain, IPv4 or URL"
+                                autoCapitalize="none"
+                                autoComplete="off"
+                                spellCheck={false}
+                                onChange={(e) => s.setInput(e.target.value)}
+                                readOnly={disabled}
+                            />
+                        </label>
                     </form>
-                    <CaptureAttachModal value={s.capture} onChange={s.setCapture} />
+                    <CaptureAttachModal
+                        value={s.capture}
+                        disabled={disabled}
+                        onChange={(capture) => {
+                            s.setCapture(capture);
+                            if (!s.input && capture?.targetFilter) s.setInput(capture.targetFilter);
+                        }}
+                    />
+                    <button
+                        type="submit"
+                        form="run-check"
+                        className="primary diagnose"
+                        disabled={disabled || !s.input.trim() || !s.online}
+                    >
+                        {s.state.phase === 'running' ? 'Checking…' : active ? 'Run again' : 'Diagnose'}{' '}
+                        <Icon name={active ? 'refresh' : 'arrow'} />
+                    </button>
                 </div>
                 {!active && (
                     <div className="examples">
-                        <small>Try</small>
-                        {['google.com', '1.1.1.1', 'https://example.com', 'google.com slow in Asia'].map(
-                            (t) => (
-                                <button className="chip" key={t} onClick={() => s.handleExampleClick(t)}>
-                                    {t}
-                                </button>
-                            ),
-                        )}
+                        <span>Try</span>
+                        {['example.com', '1.1.1.1', 'https://example.com/docs'].map((value) => (
+                            <button
+                                key={value}
+                                onClick={() => {
+                                    s.setInput(value);
+                                    s.targetRef.current?.focus();
+                                }}
+                            >
+                                {value}
+                            </button>
+                        ))}
                     </div>
                 )}
             </div>
             {!active && (
-                <details className="catalog" open>
-                    <summary>What TracePilot checks</summary>
+                <section className="catalog">
+                    <h2>What you can check</h2>
                     <div className="check-grid">
-                        {checks.map(([symbol, title, description]) => (
-                            <article key={symbol}>
-                                <span className="protocol">{symbol}</span>
+                        {checks.map(([icon, title, description]) => (
+                            <article key={title}>
+                                <div className="check-icon">
+                                    <Icon name={icon} size={22} />
+                                </div>
                                 <h3>{title}</h3>
                                 <p>{description}</p>
                             </article>
                         ))}
                     </div>
-                    <details className="tool-list">
-                        <summary>Available diagnostic tools</summary>
-                        {s.toolsLoading
-                            ? 'Loading…'
-                            : (s.toolsError ??
-                              s.tools.map((t) => (
-                                  <p key={t.name}>
-                                      <b>{t.name}</b> · {t.description}
-                                  </p>
-                              )))}
+                    <details className="tools">
+                        <summary>
+                            Diagnostic tools {s.tools?.length ? '(' + s.tools.length + ')' : ''}
+                        </summary>
+                        {!s.online ? (
+                            'Reconnect to load available checks.'
+                        ) : !s.tools ? (
+                            'Loading…'
+                        ) : !s.tools.length ? (
+                            <button onClick={s.retry}>Retry loading tools</button>
+                        ) : (
+                            s.tools.map((t) => (
+                                <p key={t.name}>
+                                    {t.description}{' '}
+                                    <small>
+                                        · {t.category === 'deep' ? 'Requires confirmation' : 'Standard check'}
+                                    </small>
+                                </p>
+                            ))
+                        )}
                     </details>
-                </details>
+                </section>
             )}
         </section>
     );

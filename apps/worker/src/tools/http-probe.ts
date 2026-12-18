@@ -1,3 +1,5 @@
+import {userAgent} from '../version.js';
+import { isRedirect, targetURL } from '@tracepilot/shared';
 import type { Env } from '../env.js';
 import type { ToolInput, ToolOutput, EvidenceCard, HTTPPayload } from '@tracepilot/shared';
 import { CONFIG } from '@tracepilot/shared';
@@ -23,8 +25,7 @@ export async function httpProbeTool(input: ToolInput, _env: Env, logger: Logger)
     let url: URL;
     try {
         // If target doesn't start with protocol, assume https
-        const urlString = target.startsWith('http') ? target : `https://${target}`;
-        url = new URL(urlString);
+        url = targetURL(target);
     } catch (error) {
         return {
             success: false,
@@ -77,7 +78,7 @@ export async function httpProbeTool(input: ToolInput, _env: Env, logger: Logger)
             redirect: 'manual', // Don't follow redirects automatically
             signal: AbortSignal.timeout(CONFIG.TIMEOUT.HTTP_PROBE),
             headers: {
-                'User-Agent': 'TracePilot/1.0 (Network Diagnostics Bot)',
+                'User-Agent': userAgent,
             },
         });
     } catch (error) {
@@ -114,9 +115,12 @@ export async function httpProbeTool(input: ToolInput, _env: Env, logger: Logger)
 
     const duration = Date.now() - startTime;
 
+    // The probe measures time to headers. Release the unused body immediately.
+    void response.body?.cancel().catch(() => {});
+
     // Redact sensitive headers
     const safeHeaders: Record<string, string> = {};
-    const allowedHeaders = ['server', 'content-type', 'cache-control', 'content-length', 'location'];
+    const allowedHeaders = ['server', 'content-type', 'cache-control', 'content-length', 'location', 'retry-after'];
 
     for (const header of allowedHeaders) {
         const value = response.headers.get(header);
@@ -137,7 +141,7 @@ export async function httpProbeTool(input: ToolInput, _env: Env, logger: Logger)
     };
 
     // Handle redirects and detect potential blocks
-    if (response.status >= 300 && response.status < 400) {
+    if (isRedirect(response.status, safeHeaders.location)) {
         const location = response.headers.get('Location');
         if (location) {
             payload.redirectChain = [location];

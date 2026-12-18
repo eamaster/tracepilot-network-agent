@@ -1,3 +1,4 @@
+import { targetURL } from '@tracepilot/shared';
 import type { Env } from '../env.js';
 import type { ToolInput, ToolOutput, EvidenceCard } from '@tracepilot/shared';
 import { Logger } from '../middleware/logging.js';
@@ -35,7 +36,7 @@ export async function urlhausTool(input: ToolInput, env: Env, logger: Logger): P
     // Normalize URL
     let url = target;
     try {
-        const parsed = new URL(target.startsWith('http') ? target : `https://${target}`);
+        const parsed = targetURL(target);
         url = parsed.href;
     } catch {
         // Use as-is

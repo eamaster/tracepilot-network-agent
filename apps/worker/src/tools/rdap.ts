@@ -1,3 +1,4 @@
+import { targetURL } from '@tracepilot/shared';
 import type { Env } from '../env.js';
 import type { ToolInput, ToolOutput, EvidenceCard } from '@tracepilot/shared';
 import { Logger } from '../middleware/logging.js';
@@ -31,7 +32,7 @@ export async function rdapTool(input: ToolInput, env: Env, logger: Logger): Prom
     let normalizedTarget = target;
     if (type === 'domain') {
         try {
-            const url = new URL(target.startsWith('http') ? target : `https://${target}`);
+            const url = targetURL(target);
             normalizedTarget = url.hostname;
         } catch {
             // Use as-is

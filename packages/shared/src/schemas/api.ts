@@ -156,6 +156,8 @@ export const RunSchema = z.object({
                 lastChecked: z.string().datetime(),
                 status: z.enum(['pending', 'in_progress', 'completed', 'timed_out', 'failed', 'skipped']),
                 startedAt: z.string().datetime(),
+                error: z.string().optional(),
+                skipReason: z.string().optional(),
                 // Generic job identifier (returned by adapter.start)
                 job: z.any().optional(),
                 // Tool input used to start the job

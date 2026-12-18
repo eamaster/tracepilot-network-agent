@@ -1,4 +1,5 @@
-import { memo, useRef, useSyncExternalStore } from 'react';
+import { useOnline } from '../hooks/useNetwork';
+import { memo, useRef } from 'react';
 
 const actions = {
     donation: {
@@ -14,15 +15,6 @@ const actions = {
 };
 
 const offlineMessage = 'Go online to open these links.';
-
-function subscribe(notify: () => void) {
-    window.addEventListener('online', notify);
-    window.addEventListener('offline', notify);
-    return () => {
-        window.removeEventListener('online', notify);
-        window.removeEventListener('offline', notify);
-    };
-}
 
 type Action = keyof typeof actions;
 type Links = NonNullable<typeof __PROJECT_LINKS__>;
@@ -41,7 +33,7 @@ function ActionLabel({ action }: { action: Action }) {
 
 export const ProjectSupport = /* @__PURE__ */ memo(function ProjectSupport({ links }: { links: Links }) {
     const dialog = useRef<HTMLDialogElement>(null);
-    const online = useSyncExternalStore(subscribe, () => navigator.onLine, () => true);
+    const online = useOnline();
 
     function link(action: Action, detailed = false) {
         const { detail } = actions[action];
@@ -96,8 +88,8 @@ export const ProjectSupport = /* @__PURE__ */ memo(function ProjectSupport({ lin
                     {link('donation', true)}
                     {!online && <p role="status">{offlineMessage}</p>}
                     <p>
-                        Contributions are optional and don’t guarantee features or services.
-                        All tools remain available without donating.
+                        Contributions are optional and don’t guarantee features or services. All tools remain
+                        available without donating.
                     </p>
                     <button>Not now</button>
                 </form>

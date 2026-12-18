@@ -77,7 +77,8 @@ export function validateTarget(target: string): { valid: boolean; error?: string
     // If it's a URL, validate it
     if (target.startsWith('http://') || target.startsWith('https://')) {
         const result = validateURL(target);
-        return { valid: result.valid, error: result.error };
+        if (!result.url) return { valid: false, error: result.error };
+        return validateTarget(result.url.hostname.replace(/^\[|\]$/g, ''));
     }
 
     // If it's an IP, check if it's private

@@ -2,7 +2,7 @@ import { afterEach, it, expect, vi } from 'vitest';
 import { httpFinding, normalizeDNSResponses } from '@tracepilot/shared';
 import { dnsDohTool } from '../tools/dns-doh';
 import { httpProbeTool } from '../tools/http-probe';
-import { deriveSummaryFromEvidence } from '../agent/playbook-steps';
+import { deriveSummaryFromEvidence } from '@tracepilot/shared';
 const logger = { info: vi.fn(), warn: vi.fn() } as any;
 const env = { KV: { get: async () => null, put: async () => {} } } as any;
 afterEach(() => vi.unstubAllGlobals());
