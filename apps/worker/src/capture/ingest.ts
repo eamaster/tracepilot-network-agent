@@ -1,3 +1,4 @@
+import { targetURL } from '@tracepilot/shared';
 import { callLLMSynthesis } from '../llm/client.js';
 import type { Env } from '../env.js';
 import type { Logger } from '../middleware/logging.js';
@@ -35,7 +36,7 @@ export async function readChat(request: Request) {
     const chat = ChatRequestSchema.parse(JSON.parse(text + decoder.decode()));
     if (chat.mode === 'playbook' && chat.localCapture?.targetFilter) {
         const target = parseTarget(chat.symptom) ?? '';
-        const host = new URL(target.includes('://') ? target : 'https://' + target).hostname;
+        const host = targetURL(target).hostname;
         if (
             host.replace(/^\[|\]$/g, '').toLowerCase() !==
             chat.localCapture.targetFilter.toLowerCase().replace(/\.$/, '')

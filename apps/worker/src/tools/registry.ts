@@ -18,6 +18,7 @@ export interface AsyncJobAdapter {
      * Start an async job and return job identifier info
      */
     start: (input: any, env: Env, logger: Logger) => Promise<{
+        skipReason?: string;
         jobId?: string;
         host?: string; // For SSL Labs
         measurementId?: string; // For RIPE Atlas

@@ -10,6 +10,7 @@
     "include": [
         "vite.config.ts",
         "projectLinks.ts",
+        "pwa.ts",
         "../../package.json"
     ]
 }

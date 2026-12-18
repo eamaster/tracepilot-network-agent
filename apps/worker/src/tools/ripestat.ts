@@ -1,3 +1,4 @@
+import { targetURL } from '@tracepilot/shared';
 import type { Env } from '../env.js';
 import type { ToolInput, ToolOutput, EvidenceCard } from '@tracepilot/shared';
 import { Logger } from '../middleware/logging.js';
@@ -25,7 +26,7 @@ export async function ripestatTool(input: ToolInput, env: Env, logger: Logger): 
     let resource = target;
     try {
         // If it's a URL, extract hostname first
-        const url = new URL(target.startsWith('http') ? target : `https://${target}`);
+        const url = targetURL(target);
         resource = url.hostname;
     } catch {
         // Use as-is if not a URL

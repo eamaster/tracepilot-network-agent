@@ -1,3 +1,4 @@
+import { targetURL } from '@tracepilot/shared';
 import type { Env } from '../env.js';
 import type { ToolInput, ToolOutput, EvidenceCard } from '@tracepilot/shared';
 import { Logger } from '../middleware/logging.js';
@@ -34,7 +35,7 @@ export async function spamhausDropTool(input: ToolInput, env: Env, logger: Logge
     // Extract IP
     let ip = target;
     try {
-        const url = new URL(target.startsWith('http') ? target : `https://${target}`);
+        const url = targetURL(target);
         ip = url.hostname;
     } catch {
         // Use as-is

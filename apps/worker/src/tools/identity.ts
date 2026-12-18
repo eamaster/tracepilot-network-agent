@@ -63,11 +63,14 @@ async function queryCymru(ip: string, logger: Logger): Promise<any> {
         }
 
         // Parse TXT record: "ASN | Prefix | Country | Registry | Allocated"
-        const txtRecord = data.Answer[0].data.replace(/"/g, '');
+        const txt = data.Answer.find((answer:{type:number}) => answer.type === 16);
+        if (!txt) return null;
+        const txtRecord = txt.data.replace(/"/g, '');
         const [asn, prefix, country, registry, allocated] = txtRecord.split('|').map((s: string) => s.trim());
 
+        if (!/^\d+$/.test(asn) || !prefix) return null;
         return {
-            asn: parseInt(asn, 10),
+            asn: Number(asn),
             prefix,
             country,
             registry,
@@ -104,7 +107,8 @@ export async function identityTool(input: ToolInput, env: Env, logger: Logger): 
     logger.info('Running Identity tool', { target });
 
     // Check cache
-    const cacheKey = `identity:${target}`;
+    const start = Date.now();
+    const cacheKey = `identity:v2:${target}`;
     const cached = await env.KV.get(cacheKey);
 
     if (cached) {
@@ -139,8 +143,8 @@ export async function identityTool(input: ToolInput, env: Env, logger: Logger): 
         ],
         timestamp: new Date().toISOString(),
         payload,
-        confidence: payload.degraded ? 'med' : 'high',
-        notes: payload.degraded ? 'Some data sources unavailable (Cymru soft-fail)' : undefined,
+        confidence: !payload.asn?.number ? 'low' : payload.degraded ? 'med' : 'high',
+        notes: payload.degraded ? 'Some network ownership data is unavailable.' : undefined,
     };
 
     // Cache result
@@ -152,6 +156,6 @@ export async function identityTool(input: ToolInput, env: Env, logger: Logger): 
         success: true,
         requiresConfirmation: false,
         evidence,
-        metadata: { duration: Date.now() - new Date(evidence.timestamp).getTime(), cached: false },
+        metadata: { duration: Date.now() - start, cached: false },
     };
 }

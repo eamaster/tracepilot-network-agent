@@ -5,6 +5,7 @@ import { z } from 'zod';
  */
 
 export const EvidenceTypeSchema = z.enum([
+    'check',
     'packet',
     'comparison',
     'dns',

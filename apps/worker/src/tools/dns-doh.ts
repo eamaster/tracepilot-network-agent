@@ -1,3 +1,4 @@
+import { targetURL } from '@tracepilot/shared';
 import type { Env } from '../env.js';
 import type { ToolInput, ToolOutput, EvidenceCard, DNSPayload } from '@tracepilot/shared';
 import { CONFIG, DIAGNOSTICS, normalizeDNSResponses } from '@tracepilot/shared';
@@ -50,8 +51,9 @@ export async function dnsDohTool(input: ToolInput, env: Env, logger: Logger): Pr
 
     logger.info('Running DNS DoH tool', { target, recordTypes });
 
+    const host = targetURL(target).hostname;
     // Check cache
-    const cacheKey = `dns:v2:${target}:${recordTypes.join(',')}`;
+    const cacheKey = `dns:v3:${host}:${recordTypes.join(',')}`;
     const cached = await env.KV.get(cacheKey);
 
     if (cached) {
@@ -66,7 +68,6 @@ export async function dnsDohTool(input: ToolInput, env: Env, logger: Logger): Pr
 
     // Query both providers for all record types
     const start = Date.now();
-    const host = new URL(target.includes('://') ? target : 'https://'+target).hostname;
     const replies = await Promise.all(recordTypes.flatMap(recordType =>
         (Object.keys(DIAGNOSTICS.resolvers) as Array<keyof typeof DIAGNOSTICS.resolvers>).map(async resolver => {
             const began = Date.now();
@@ -84,7 +85,7 @@ export async function dnsDohTool(input: ToolInput, env: Env, logger: Logger): Pr
         id: `dns-${Date.now()}`,
         observer: 'cloudflare-worker',
         type: 'dns',
-        title: `DNS Resolution for ${target}`,
+        title: `DNS Resolution for ${host}`,
         sources: [
             {
                 provider: 'Cloudflare DoH',

@@ -8,7 +8,7 @@ import { rateLimitMiddleware } from './middleware/rate-limit.js';
 import { Logger, generateRequestId } from './middleware/logging.js';
 import { KVStorage } from './storage/kv-storage.js';
 import { ToolRegistry } from './tools/registry.js';
-import { ChatRequestSchema, type EvidenceCard } from '@tracepilot/shared';
+import { ChatRequestSchema, ConfirmationRequestSchema, deriveSummaryFromEvidence, mergeEvidence, type EvidenceCard, type Run } from '@tracepilot/shared';
 import { z } from 'zod';
 import { validateTarget } from './security/ssrf.js';
 
@@ -29,7 +29,9 @@ import { ctSearchTool } from './tools/ct-search.js';
 import { peeringdbTool } from './tools/peeringdb.js';
 
 // Import playbook agent
-import { runPlaybook, runPlaybookStreaming } from './agent/playbook.js';
+import {version} from './version.js';
+import { executeStep, extractHost, updateContextFromEvidence, type StepContext } from './agent/playbook-steps.js';
+import { handlePlaybook } from './agent/playbook.js';
 import { generateMarkdownReport } from './agent/report.js';
 import { parseTarget } from '@tracepilot/shared';
 
@@ -37,14 +39,14 @@ import { parseTarget } from '@tracepilot/shared';
 import { runAgentTurn, runAgentTurnStreaming } from './agent/agent.js';
 
 // Import SSE utilities
-import { SSEEncoder, createSSEStream } from './utils/sse.js';
+import { createSSEStream } from './utils/sse.js';
 
 /**
  * Main Worker entry point
  */
 
 export default {
-    async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    async fetch(request: Request, env: Env): Promise<Response> {
         // Validate environment
         try {
             validateEnv(env);
@@ -268,7 +270,7 @@ export default {
 
                 response = await handleChat(request, env, logger, toolRegistry, storage);
             } else if (path === '/api/deep/confirm' && request.method === 'POST') {
-                response = await handleDeepConfirm(request, env, storage, logger, toolRegistry, ctx);
+                response = await handleDeepConfirm(request, env, storage, logger, toolRegistry);
             } else if (path === '/api/tools' && request.method === 'GET') {
                 response = await handleGetTools(toolRegistry);
             } else if (path.startsWith('/api/run/') && request.method === 'GET') {
@@ -311,7 +313,7 @@ async function handleHealth(env: Env, logger: Logger): Promise<Response> {
             status: 'ok',
             aiAvailable:typeof env.AI?.run==='function',
             aiModel:selectedModels(env)[0],
-            version: '1.0.0',
+            version,
             mode: 'playbook',
             timestamp: new Date().toISOString(),
         }),
@@ -365,12 +367,7 @@ async function handleChat(
 
     // Route by mode (discriminated union)
     if (chatRequest.mode === 'playbook') {
-        // Existing playbook mode
-        if (wantsStreaming) {
-            return handlePlaybookStreaming(chatRequest, env, logger, toolRegistry, storage);
-        } else {
-            return handlePlaybookJSON(chatRequest, env, logger, toolRegistry, storage);
-        }
+        return handlePlaybook(chatRequest, !!wantsStreaming, toolRegistry, env, logger, storage);
     } else if (chatRequest.mode === 'agent') {
         // New agent mode
         if (wantsStreaming) {
@@ -385,136 +382,6 @@ async function handleChat(
             headers: { 'Content-Type': 'application/json' },
         });
     }
-}
-
-/**
- * Playbook mode - JSON response (existing behavior)
- */
-async function handlePlaybookJSON(
-    chatRequest: any,
-    env: Env,
-    logger: Logger,
-    toolRegistry: ToolRegistry,
-    storage: KVStorage
-): Promise<Response> {
-    // Run playbook
-    const result = await runPlaybook(
-        chatRequest.symptom,
-        chatRequest.sessionId || 'anonymous',
-        toolRegistry,
-        env,
-        logger, chatRequest.localCapture
-    );
-
-    // Save run to storage
-    const run = {
-        id: result.runId,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        symptom: chatRequest.symptom,
-        target: result.target, // Store validated target
-        mode: chatRequest.mode || 'playbook',
-        status: 'completed' as const,
-        evidence: result.evidence,
-        messages: result.messages.map((m) => ({ ...m, role: 'assistant' as const })),
-        toolCalls: result.evidence.map((e) => ({
-            tool: e.type,
-            timestamp: e.timestamp,
-            success: true,
-        })),
-        summary: result.summary,
-    };
-
-    await storage.saveRun(result.runId, run);
-
-    // Seed session for agent mode if sessionId provided
-    if (chatRequest.sessionId && chatRequest.sessionId !== 'anonymous') {
-        const now = new Date().toISOString();
-        const session = {
-            sessionId: chatRequest.sessionId,
-            createdAt: now,
-            updatedAt: now,
-            conversationHistory: [
-                {
-                    role: 'user' as const,
-                    content: chatRequest.symptom,
-                    timestamp: now,
-                },
-                {
-                    role: 'assistant' as const,
-                    content: result.summary ?
-                        `Analyzed ${result.target || chatRequest.symptom}. ${result.summary.whatFound.join(' ')}` :
-                        'Analysis complete.',
-                    timestamp: now,
-                },
-            ],
-            currentRunId: result.runId,
-            target: result.target,
-            evidence: result.evidence,
-        };
-        await storage.saveSession(chatRequest.sessionId, session);
-        logger.info('Session seeded from playbook', { sessionId: chatRequest.sessionId, runId: result.runId });
-    }
-
-    logger.info('Run completed', { runId: result.runId, evidenceCount: result.evidence.length });
-
-    return new Response(
-        JSON.stringify({
-            runId: result.runId,
-            messages: result.messages,
-            evidence: result.evidence,
-            summary: result.summary,
-        }),
-        {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-        }
-    );
-}
-
-/**
- * Playbook mode - SSE streaming (existing behavior)
- */
-async function handlePlaybookStreaming(
-    chatRequest: any,
-    env: Env,
-    logger: Logger,
-    toolRegistry: ToolRegistry,
-    storage: KVStorage
-): Promise<Response> {
-    const { readable, writer } = createSSEStream();
-
-    // Run playbook in background and stream events
-    runPlaybookStreaming(
-        chatRequest.symptom,
-        chatRequest.sessionId || 'anonymous',
-        toolRegistry,
-        env,
-        logger,
-        storage,
-        writer, chatRequest.localCapture
-    ).catch((error) => {
-        logger.error('Streaming playbook error', { error: String(error) });
-        try {
-            writer.write(
-                SSEEncoder.encode({
-                    type: 'error',
-                    data: { message: 'Internal error during streaming', code: 'STREAM_ERROR' },
-                })
-            );
-            writer.close();
-        } catch (writerError) {
-            logger.error('Failed to write error event', { error: String(writerError) });
-        }
-    });
-
-    return new Response(readable, {
-        headers: {
-            'Content-Type': 'text/event-stream',
-            'Cache-Control': 'no-cache',
-            'Connection': 'keep-alive',
-        },
-    });
 }
 
 /**
@@ -587,513 +454,105 @@ async function handleAgentStreaming(
     });
 }
 
-/**
- * POST /api/deep/confirm
- * 
- * v6 Fast Confirm Pattern:
- * 1. Initialize all selected tools in run.asyncJobs with status='pending' immediately
- * 2. Return response quickly (before long tool work completes)
- * 3. Use ctx.waitUntil() for background tool execution
- */
+type CheckJob = NonNullable<Run['asyncJobs']>[string];
+
+function checkIssue(job:CheckJob): EvidenceCard {
+    const message = job.error ?? job.skipReason ?? 'Check ' + job.status.replace(/_/g, ' ');
+    return {
+        id:job.tool + '-' + job.status + '-' + job.startedAt,
+        type:'check', observer:'cloudflare-worker', title:job.tool + ' · ' + job.status.replace(/_/g, ' '),
+        sources:[],timestamp:job.lastChecked,confidence:'low',
+        payload:{toolName:job.tool,status:job.status,error:message},notes:message,
+    };
+}
+
+/** Start only approved tools. Commit all job handles in one snapshot before polling. */
 async function handleDeepConfirm(
-    request: Request,
-    env: Env,
-    storage: KVStorage,
-    logger: Logger,
-    toolRegistry: ToolRegistry,
-    ctx: ExecutionContext
+    request: Request, env: Env, storage: KVStorage, logger: Logger, toolRegistry: ToolRegistry
 ): Promise<Response> {
     try {
-        const body = await request.json() as any;
-
-        // Log raw body to diagnose array vs object issue
-        logger.info('Deep confirm raw body', {
-            body,
-            toolsType: Array.isArray(body.tools) ? 'array' : typeof body.tools,
-            toolsValue: body.tools
-        });
-
-        const confirmRequest = z
-            .object({
-                runId: z.string(),
-                sessionId: z.string().optional(),
-                confirmed: z.boolean(),
-                tools: z.array(z.string()),
-            })
-            .parse(body);
-
-        logger.info('Deep tools confirm request', {
-            runId: confirmRequest.runId,
-            sessionId: confirmRequest.sessionId,
-            confirmed: confirmRequest.confirmed,
-            tools: confirmRequest.tools,
-        });
-
+        const confirmRequest = ConfirmationRequestSchema.parse(await request.json());
+        const selected = [...new Set(confirmRequest.tools)];
+        if (!selected.length || selected.some(tool => {
+            const def = toolRegistry.getDefinition(tool);
+            return !def || (def.category !== 'deep' && !def.requiresSecret);
+        })) {
+            return Response.json({error:'Select at least one registered extended check.'},{status:400});
+        }
         const run = await storage.getRun(confirmRequest.runId);
-
-        if (!run) {
-            return new Response(JSON.stringify({ error: 'Run not found' }), {
-                status: 404,
-                headers: { 'Content-Type': 'application/json' },
-            });
-        }
-
-        // Log run state for debugging
-        logger.info('Deep confirm run state', {
-            runId: confirmRequest.runId,
-            hasTarget: !!run.target,
-            symptom: run.symptom,
-            runKeys: Object.keys(run),
-        });
-
-        // Target repair: If run.target is missing, try to derive it from run.symptom
-        if (!run.target) {
-            logger.warn('Run missing target, attempting repair from symptom', {
-                runId: confirmRequest.runId,
-                symptom: run.symptom,
-            });
-
-            if (!run.symptom) {
-                return new Response(
-                    JSON.stringify({
-                        error: 'Run has no validated target (cannot start deep tools)',
-                        details: 'run.target is missing and run.symptom is not available for repair',
-                    }),
-                    {
-                        status: 400,
-                        headers: { 'Content-Type': 'application/json' },
-                    }
-                );
-            }
-
-            // Use parseTarget (statically imported at top of file)
-            const sanitized = run.symptom.trim();
-            const derivedTarget = parseTarget(sanitized);
-
-            if (!derivedTarget) {
-                return new Response(
-                    JSON.stringify({
-                        error: 'Run has no validated target (cannot start deep tools)',
-                        details: `Could not parse target from run.symptom: "${run.symptom}"`,
-                    }),
-                    {
-                        status: 400,
-                        headers: { 'Content-Type': 'application/json' },
-                    }
-                );
-            }
-
-            // Validate derived target with SSRF rules
-            const validation = validateTarget(derivedTarget);
-            if (!validation.valid) {
-                return new Response(
-                    JSON.stringify({
-                        error: 'Run has no validated target (cannot start deep tools)',
-                        details: `Derived target from symptom failed SSRF validation: ${validation.error}`,
-                    }),
-                    {
-                        status: 400,
-                        headers: { 'Content-Type': 'application/json' },
-                    }
-                );
-            }
-
-            // Repair successful: update run.target and persist
-            run.target = derivedTarget;
-            await storage.saveRun(confirmRequest.runId, run);
-            logger.info('Target repaired successfully', {
-                runId: confirmRequest.runId,
-                repairedTarget: derivedTarget,
-            });
-        }
-
-        // At this point, run.target must exist (either from original run or repaired)
-        if (!run.target) {
-            logger.error('Run target missing after repair attempt', { runId: confirmRequest.runId });
-            return new Response(
-                JSON.stringify({ error: 'Internal error: run target missing after validation' }),
-                { status: 500, headers: { 'Content-Type': 'application/json' } }
-            );
-        }
-
-        if (!confirmRequest.confirmed) {
-            logger.info('User cancelled deep tools', { runId: confirmRequest.runId, tools: confirmRequest.tools });
-            return new Response(JSON.stringify({ success: true, cancelled: true }), {
-                status: 200,
-                headers: { 'Content-Type': 'application/json' },
-            });
-        }
-
-        // Re-validate SSRF before starting deep tools
-        const validation = validateTarget(run.target);
-        if (!validation.valid) {
-            logger.warn('SSRF validation failed for deep tool start', {
-                runId: confirmRequest.runId,
-                target: run.target,
-                error: validation.error,
-            });
-            return new Response(
-                JSON.stringify({ error: `Target blocked by SSRF protection: ${validation.error}` }),
-                {
-                    status: 403,
-                    headers: { 'Content-Type': 'application/json' },
-                }
-            );
-        }
-
-        // Import shared execution utilities
-        const { executeStep, extractHost, deriveSummaryFromEvidence } = await import('./agent/playbook-steps.js');
-        type StepContext = import('./agent/playbook-steps.js').StepContext;
-
-        // Initialize context from existing evidence
-        const context: StepContext = {
-            target: run.target,
-            host: extractHost(run.target),
-        };
-
-        // Extract IP and ASN from existing evidence for prerequisite tools
-        const dnsEvidence = run.evidence.find((e) => e.type === 'dns');
-        if (dnsEvidence) {
-            const firstARecord = (dnsEvidence.payload as any)?.records?.find((r: any) => r.type === 'A');
-            if (firstARecord) {
-                context.ip = firstARecord.value;
-            }
-        }
-
-        const identityEvidence = run.evidence.find((e) => e.type === 'identity');
-        if (identityEvidence) {
-            const payload = identityEvidence.payload as any;
-            if (payload.asn) {
-                context.asn = typeof payload.asn === 'object' ? payload.asn.number : payload.asn;
-            }
-        }
-
-        // Initialize tracking
-        run.confirmedTools = run.confirmedTools || {};
-        // CRITICAL: Clear stale asyncJobs from previous deep runs
-        // Only keep jobs that are in the current selected tool list
-        run.asyncJobs = run.asyncJobs || {};
-        const currentTools = new Set(confirmRequest.tools);
-        for (const toolName of Object.keys(run.asyncJobs)) {
-            if (!currentTools.has(toolName)) {
-                delete run.asyncJobs[toolName];
-            }
-        }
-
-        const whatChecked: string[] = [];
-        const skippedTools: Array<{ tool: string; reason: string }> = [];
-        const asyncStarts: Array<{ toolName: string; validInput: any; adapter: any }> = [];
-
-        // UNIFIED STATUS REPORTING: Initialize asyncJobs for ALL selected tools
-        // This makes run.asyncJobs the authoritative status map for frontend
-
-        // v6: Initialize logEvents array
-        if (!run.logEvents) run.logEvents = [];
-
-        // Emit deep confirm started event
-        run.logEvents.push({
-            timestamp: new Date().toISOString(),
-            status: 'started',
-            message: `Deep diagnostics started with ${confirmRequest.tools.length} tool(s): ${confirmRequest.tools.join(', ')}`
-        });
-
-        for (const toolName of confirmRequest.tools) {
-            run.asyncJobs[toolName] = {
-                tool: toolName,
-                status: 'pending',
-                attempts: 0,
-                startedAt: new Date().toISOString(),
-                lastChecked: new Date().toISOString(),
-                target: run.target || '',
-                input: undefined,
-            };
-
-            // Emit tool pending event
-            run.logEvents.push({
-                timestamp: new Date().toISOString(),
-                toolName,
-                status: 'pending',
-                message: `${toolName} queued for execution`
-            });
-        }
-
-        // Process each tool using ToolRegistry (no hardcoded lists)
-        for (const toolName of confirmRequest.tools) {
-            run.confirmedTools[toolName] = true;
-
+        if (!run) return Response.json({error:'Run not found'},{status:404});
+        if (!confirmRequest.confirmed) return Response.json({success:true,cancelled:true});
+        const target = run.target ?? parseTarget(run.symptom);
+        if (!target) return Response.json({error:'This run has no target. Start a new check.'},{status:400});
+        const validation = validateTarget(target);
+        if (!validation.valid) return Response.json({error:validation.error},{status:403});
+        run.target = target;
+        const context:StepContext = {target,host:extractHost(target)};
+        for (const card of run.evidence) updateContextFromEvidence(card,context);
+        const startedAt = new Date().toISOString();
+        const jobs:Record<string,CheckJob> = {};
+        const confirmed = run.confirmedTools ??= {};
+        const results = await Promise.all(selected.map(async toolName => {
+            const def = toolRegistry.getDefinition(toolName)!;
+            const adapter = toolRegistry.getAsyncAdapter(toolName);
+            const job: CheckJob = {tool:toolName, target, startedAt, lastChecked:startedAt, attempts:0, status:'pending'};
+            jobs[toolName]=job;
+            confirmed[toolName]=true;
+            const cards: EvidenceCard[] = [];
+            const candidates = [{target:adapter ? context.host : target},{target:context.host},{target:context.ip},{asn:context.asn}];
+            const input = candidates.find(candidate=>def.inputSchema.safeParse(candidate).success);
             try {
-                // Get tool definition from registry
-                const toolDef = toolRegistry.getDefinition(toolName);
-                if (!toolDef) {
-                    logger.warn(`Unknown tool: ${toolName}`, { runId: confirmRequest.runId });
-                    continue;
-                }
-
-                // Verify it's a deep tool
-                if (toolDef.category !== 'deep') {
-                    logger.warn(`Tool ${toolName} is not a deep tool`, { runId: confirmRequest.runId });
-                    continue;
-                }
-
-                // Try multiple candidate inputs (schema-driven, not tool-name-driven)
-                const candidateInputs = [
-                    { target: run.target },
-                    { target: context.host },
-                    { target: context.ip },
-                    ...(context.asn ? [{ asn: context.asn }] : []),
-                ];
-
-                let validInput: any = null;
-                for (const candidate of candidateInputs) {
-                    const result = toolDef.inputSchema.safeParse(candidate);
-                    if (result.success) {
-                        validInput = candidate;
-                        break;
-                    }
-                }
-
-                if (!validInput) {
-                    logger.warn(`Cannot satisfy input schema for ${toolName}`, {
-                        runId: confirmRequest.runId,
-                        triedInputs: candidateInputs.length,
-                    });
-                    skippedTools.push({
-                        tool: toolName,
-                        reason: 'Cannot derive valid input from run state',
-                    });
-                    continue;
-                }
-
-                // CHECK FOR REQUIRED SECRETS (data-driven from tool metadata)
-                if (toolDef.requiresSecret) {
-                    const secretKey = toolDef.requiresSecret;
-                    if (!env[secretKey as keyof Env]) {
-                        logger.warn(`Tool ${toolName} requires secret ${secretKey} which is not configured`, {
-                            runId: confirmRequest.runId
-                        });
-
-                        // Update asyncJobs status to skipped
-                        (run.asyncJobs[toolName] as any).status = 'skipped';
-                        (run.asyncJobs[toolName] as any).skipReason = `Secret ${secretKey} not configured`;
-
-                        // Create low-confidence evidence
-                        const skipEvidence: EvidenceCard = {
-                            id: `${toolName}-skipped-${Date.now()}`,
-                            observer: 'cloudflare-worker',
-                            type: 'reputation',
-                            title: `${toolName} Skipped`,
-                            sources: [],
-                            timestamp: new Date().toISOString(),
-                            payload: { reason: `Missing secret: ${toolDef.requiresSecret}` },
-                            confidence: 'low',
-                            notes: `This check requires ${toolDef.requiresSecret} configuration`
-                        };
-                        run.evidence.push(skipEvidence);
-
-                        skippedTools.push({
-                            tool: toolName,
-                            reason: `Secret ${secretKey} not configured`
-                        });
-                        continue; // Skip this tool entirely
-                    }
-                }
-
-                // Check if tool has async adapter
-                const asyncAdapter = toolRegistry.getAsyncAdapter(toolName);
-
-                if (asyncAdapter) {
-                    // Start async job (will be awaited concurrently below)
-                    logger.info(`Queueing async job for ${toolName}`, { runId: confirmRequest.runId });
-
-                    asyncStarts.push({
-                        toolName,
-                        validInput,
-                        adapter: asyncAdapter
-                    });
-                } else {
-                    // Execute immediately
-                    const result = await executeStep(toolName, validInput, context, toolRegistry, env, logger, run.evidence, whatChecked);
-
-                    if (result.success) {
-                        // Update asyncJobs status to completed
-                        run.asyncJobs[toolName].status = 'completed';
-                        run.asyncJobs[toolName].input = validInput;
-                        logger.info(`Immediate deep tool completed: ${toolName}`, { runId: confirmRequest.runId });
+                if (!input || (def.requiresSecret && !env[def.requiresSecret as keyof Env])) {
+                    job.status='skipped';
+                    job.skipReason = !input ? 'Required address or network information is missing.' : 'Provider access is not configured.';
+                } else if (adapter) {
+                    const handle = await adapter.start(input,env,logger);
+                    if (handle.skipReason) {
+                        job.status='skipped';
+                        job.skipReason=handle.skipReason;
+                    } else if (!handle.host && !handle.measurementId && !handle.jobId) {
+                        job.status='failed';
+                        job.error='The provider did not return a job identifier.';
                     } else {
-                        // Update asyncJobs status to failed
-                        run.asyncJobs[toolName].status = 'failed';
-                        (run.asyncJobs[toolName] as any).error = result.error || 'Tool execution failed';
-                        run.asyncJobs[toolName].input = validInput;
-
-                        // CREATE LOW-CONFIDENCE EVIDENCE FOR FAILED IMMEDIATE TOOLS
-                        const failureEvidence: EvidenceCard = {
-                            id: `${toolName}-failed-${Date.now()}`,
-                            observer: 'cloudflare-worker',
-                            type: 'reputation', // Generic fallback type
-                            title: `${toolName} Check Failed`,
-                            sources: [],
-                            timestamp: new Date().toISOString(),
-                            payload: { error: result.error || 'Tool execution failed' },
-                            confidence: 'low',
-                            notes: result.error || 'This check could not be completed'
-                        };
-                        run.evidence.push(failureEvidence);
-                        logger.warn(`Immediate deep tool failed: ${toolName}`, { error: result.error });
+                        job.job=handle;
+                        job.status='in_progress';
                     }
+                } else {
+                    const result = await executeStep(toolName,input,{...context},toolRegistry,env,logger,cards);
+                    job.status = result.success ? 'completed' : 'failed';
+                    if (!result.success) job.error=result.error ?? 'The tool returned no evidence.';
                 }
             } catch (error) {
-                logger.error(`Failed to execute ${toolName}`, { error: String(error), runId: confirmRequest.runId });
-
-                // If it was supposed to be async, mark as failed
-                if (toolRegistry.hasAsyncAdapter(toolName)) {
-                    run.asyncJobs[toolName] = {
-                        tool: toolName,
-                        attempts: 0,
-                        lastChecked: new Date().toISOString(),
-                        status: 'failed',
-                        startedAt: new Date().toISOString(),
-                        target: run.target,
-                    };
-                }
+                logger.warn('Extended check failed',{toolName,error:String(error)});
+                job.status='failed';
+                job.error='The provider could not start this check.';
             }
-        }
-
-        // START ALL ASYNC JOBS CONCURRENTLY (non-blocking pattern)
-        if (asyncStarts.length > 0) {
-            logger.info(`Starting ${asyncStarts.length} async jobs concurrently`, { runId: confirmRequest.runId });
-
-            // v6: Use ctx.waitUntil for background job execution - return response immediately
-            // Jobs will start in background after response is sent
-            const backgroundWork = async () => {
-                const startPromises = asyncStarts.map(async ({ toolName, validInput, adapter }) => {
-                    try {
-                        // Add upstream timeout to prevent hanging (15s max per start call)
-                        const startTimeout = 15000;
-                        const timeoutPromise = new Promise((_, reject) =>
-                            setTimeout(() => reject(new Error('Start timeout')), startTimeout)
-                        );
-
-                        const jobInfo = await Promise.race([
-                            adapter.start(validInput, env, logger),
-                            timeoutPromise
-                        ]) as any;
-
-                        // Update job with actual job info - status moves to in_progress
-                        const currentRun = await storage.getRun(confirmRequest.runId);
-                        if (currentRun && currentRun.asyncJobs && currentRun.asyncJobs[toolName]) {
-                            currentRun.asyncJobs[toolName] = {
-                                ...currentRun.asyncJobs[toolName],
-                                status: 'in_progress',
-                                job: jobInfo,
-                                lastChecked: new Date().toISOString(),
-                            };
-                            currentRun.updatedAt = new Date().toISOString();
-                            await storage.saveRun(confirmRequest.runId, currentRun);
-                            logger.info(`Async job started (background): ${toolName}`, { runId: confirmRequest.runId });
-                        }
-                    } catch (error) {
-                        // Start failed - update job status to failed
-                        logger.error(`Failed to start async job (background): ${toolName}`, { error: String(error) });
-
-                        const currentRun = await storage.getRun(confirmRequest.runId);
-                        if (currentRun && currentRun.asyncJobs) {
-                            currentRun.asyncJobs[toolName] = {
-                                ...currentRun.asyncJobs[toolName],
-                                status: 'failed',
-                                error: String(error),
-                                lastChecked: new Date().toISOString(),
-                            } as any;
-                            currentRun.updatedAt = new Date().toISOString();
-                            await storage.saveRun(confirmRequest.runId, currentRun);
-                        }
-                    }
-                });
-
-                await Promise.allSettled(startPromises);
-                logger.info('All background job starts completed', { runId: confirmRequest.runId });
-            };
-
-            // Use ctx.waitUntil for background execution
-            ctx.waitUntil(backgroundWork());
-        }
-
-        // Recompute summary using evidence-driven approach
-        run.summary = deriveSummaryFromEvidence(run.evidence);
-        logger.info('Summary recomputed after deep confirm', {
-            runId: confirmRequest.runId,
-            evidenceCount: run.evidence.length,
-        });
-
-        run.updatedAt = new Date().toISOString();
-        await storage.saveRun(confirmRequest.runId, run);
-
-        // Sync session with deep confirm results (if sessionId provided)
+            job.lastChecked=new Date().toISOString();
+            if (job.status==='skipped' || job.status==='failed') cards.push(checkIssue(job));
+            return cards;
+        }));
+        run.asyncJobs = {...run.asyncJobs, ...jobs};
+        run.evidence = mergeEvidence(run.evidence, results.flat());
+        run.summary=deriveSummaryFromEvidence(run.evidence);
+        run.updatedAt=new Date().toISOString();
+        await storage.saveRun(run.id,run);
         if (confirmRequest.sessionId) {
-            const session = await storage.getSession(confirmRequest.sessionId);
-            if (session) {
-                logger.info('Syncing session with deep confirm results', {
-                    sessionId: confirmRequest.sessionId,
-                    runId: confirmRequest.runId
-                });
-
-                session.currentRunId = run.id;
-                session.target = run.target;
-
-                // Merge evidence using same helper as agent.ts
-                // (Inline implementation to avoid circular dependency)
-                const merged = [...session.evidence];
-                const seen = new Set(session.evidence.map(e => e.id || `${e.type}:${e.title}:${e.timestamp}`));
-                for (const evidence of run.evidence) {
-                    const key = evidence.id || `${evidence.type}:${evidence.title}:${evidence.timestamp}`;
-                    if (!seen.has(key)) {
-                        merged.push(evidence);
-                        seen.add(key);
-                    }
-                }
-                session.evidence = merged;
-
-                await storage.saveSession(confirmRequest.sessionId, session);
-                logger.info('Session synced with deep confirm', {
-                    sessionId: confirmRequest.sessionId,
-                    evidenceCount: session.evidence.length
-                });
+            const session=await storage.getSession(confirmRequest.sessionId);
+            if (session?.currentRunId===run.id) {
+                session.evidence=mergeEvidence(session.evidence,run.evidence);
+                session.lastSummary=run.summary;
+                await storage.saveSession(session.sessionId,session);
             }
         }
-
-        logger.info('Deep tools processed', {
-            runId: confirmRequest.runId,
-            asyncJobs: Object.keys(run.asyncJobs),
-            skippedTools: skippedTools.map(s => s.tool),
-        });
-
-        // Generate progress map from asyncJobs (single source of truth)
-        const progress: Record<string, string> = {};
-        const toolNotes: Record<string, string> = {};
-
-        for (const [toolName, job] of Object.entries(run.asyncJobs)) {
-            progress[toolName] = job.status;
-
-            // Add notes for failed/skipped tools
-            const jobAny = job as any;
-            if (job.status === 'failed' && jobAny.error) {
-                toolNotes[toolName] = jobAny.error;
-            } else if (jobAny.status === 'skipped' && jobAny.skipReason) {
-                toolNotes[toolName] = jobAny.skipReason;
-            }
+        const progress:Record<string,string>={},toolNotes:Record<string,string>={};
+        const skippedTools = [];
+        for (const job of Object.values(jobs)) {
+            progress[job.tool]=job.status;
+            const note=job.error ?? job.skipReason;
+            if (note) toolNotes[job.tool]=note;
+            if (job.skipReason) skippedTools.push({tool:job.tool,reason:job.skipReason});
         }
-
-        return new Response(
-            JSON.stringify({
-                success: true,
-                progress, // Derived from asyncJobs statuses
-                toolNotes, // Error/skip reasons
-                skippedTools, // Legacy for compatibility
-            }),
-            {
-                status: 200,
-                headers: { 'Content-Type': 'application/json' },
-            }
-        );
+        return Response.json({success:true,progress,toolNotes,skippedTools});
     } catch (error) {
         // Check if it's a Zod validation error
         if (error instanceof z.ZodError) {
@@ -1159,23 +618,7 @@ async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, e
                         const statusLabel = updated.status === 'timed_out' ? 'Timed Out'
                             : updated.status === 'skipped' ? 'Skipped' : 'Failed';
 
-                        const failureEvidence: EvidenceCard = {
-                            id: `${toolName}-${updated.status}-${Date.now()}`,
-                            observer: 'cloudflare-worker',
-                            type: 'reputation', // Generic fallback
-                            title: `${toolName} ${statusLabel}`,
-                            sources: [],
-                            timestamp: new Date().toISOString(),
-                            payload: {
-                                toolName,
-                                status: updated.status,
-                                error: (updated.job as any).error || (updated.job as any).skipReason || 'No details'
-                            },
-                            confidence: 'low',
-                            notes: (updated.job as any).error || (updated.job as any).skipReason || `Check ${updated.status.replace('_', ' ')}`
-                        };
-
-                        run.evidence.push(failureEvidence);
+                        run.evidence.push(checkIssue(updated.job));
                         evidenceAdded = true;
 
                         // v6: Emit log event for terminal status
@@ -1213,7 +656,7 @@ async function handleGetRun(runId: string, storage: KVStorage, logger: Logger, e
 
         // Recompute summary if new evidence was added
         if (evidenceAdded) {
-            const { deriveSummaryFromEvidence } = await import('./agent/playbook-steps.js');
+
             run.summary = deriveSummaryFromEvidence(run.evidence);
             logger.info('Summary recomputed after async job completion', {
                 runId,

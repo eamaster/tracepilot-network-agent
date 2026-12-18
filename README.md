@@ -1,5 +1,7 @@
 # TracePilot
 
+[Open TracePilot](https://hesam.me/tracepilot-network-agent/) · [Releases](https://github.com/eamaster/tracepilot-network-agent/releases)
+
 TracePilot helps explain why a public site is reachable from one network and fails from another. Run external DNS and HTTP checks from a Cloudflare Worker, then compare the results with observations extracted from a saved Wireshark capture on the affected device. Each packet finding links back to the original frames through a Wireshark display filter.
 
 ## Run a diagnosis
@@ -64,7 +66,23 @@ Open http://localhost:5173/tracepilot-network-agent/. The Vite base path matches
 
 ## Diagnostic workspace
 
-Enter a target in the command bar or select an example. At desktop widths of 1024 px and above the evidence and copilot panes scroll independently. Smaller screens switch between Diagnostics and AI Chat. Open an evidence tab to inspect its sources, use Actions for report export or confirmed deep checks, and use New Run to reset the session.
+1. Type a hostname, IPv4 address or HTTP(S) URL. Select **Diagnose** to check it. A bare hostname uses HTTPS. For a specific page, enter its full URL. Leave credentials, tokens and sensitive query parameters out of the input.
+2. Read **Overview** for the observation point, outcome and a suggested next step. Select DNS, HTTP or Network for the underlying records, sources and timestamps. A 403 applies to the Worker’s request. A 200 does not establish availability from your device. HTTP time measures the request up to the response headers. DNS address counts are unique per family. An AAAA record alone cannot prove IPv6 connectivity.
+3. Use **AI copilot** to ask about the active run. On narrow screens switch between **Results** and **AI copilot**. Enter sends a question and Shift+Enter adds a line. The suggested questions follow the available evidence.
+4. Use **Extended checks** to choose individual tools. Review which providers will receive the target before confirming. **Run log** shows progress and **Tool status** records skipped or failed checks. An unavailable provider is not a negative reputation result.
+5. Select **Report** to download the saved run as Markdown. **Run again** starts a fresh diagnostic. **New run** clears this tab's current run and staged capture. Neither action deletes prior runs from the Worker.
+
+DNS, HTTP and Radar can run concurrently. Network ownership uses the first available public IPv4 result selected by the playbook. A literal IPv4 target skips forward DNS and domain ranking. The HTTP check separately validates an IPv4 DNS result before contacting a hostname. An IPv6-only site can therefore have AAAA answers but no HTTP measurement. DNS, network ownership and Radar can come from provider caches with different timestamps.
+
+## Install and offline use
+
+In a supported browser open the live site over HTTPS and select **Install app**. If your browser does not provide an install prompt, use its install menu. On iPhone or iPad use **Share → Add to Home Screen** in Safari. Install support depends on the browser.
+
+After a successful online load and service worker installation, you can reopen the interface offline and preview a local TShark summary. Results already open in the tab remain visible. Live diagnostics, agent answers, saved runs and report downloads need a connection. The app never queues diagnostics or uploads on reconnect.
+
+The production build creates a scope-relative manifest, Apple touch icon, 192 px and 512 px icons and a maskable icon from one SVG. The service worker precaches only the versioned application shell under the configured Pages path. API responses, reports, capture files and third-party destinations are excluded. Close all open TracePilot tabs and reopen to activate a downloaded update. Vite development mode does not register a service worker.
+
+The tab uses session storage for the current run and session IDs and the follow-up transcript. An online refresh can restore the saved evidence from the Worker. Select **New run** to clear the current tab’s saved reference. Tab storage and downloaded reports can contain private information.
 
 ## Workers AI
 
@@ -76,7 +94,7 @@ The existing Worker uses its native AI binding for agent planning and synthesis.
 | AI_MODEL_FALLBACK | @cf/meta/llama-4-scout-17b-16e-instruct |
 | AI_MODEL_LIGHT | @cf/meta/llama-3.1-8b-instruct-fp8 |
 
-The header reads /api/health (also available at /health). AI Ready means the binding is configured. Only a completed AI turn verifies inference. The manual Worker deployment workflow now follows a completed example.com diagnostic with a real AI request and checks its answer for a unique marker. This consumes inference quota. To repeat that check, run `node scripts/verify-live-ai.mjs https://tracepilot-worker.smah0085.workers.dev`.
+The header reads /api/health (also available at /health). API online means the health request succeeded. Workers AI in the copilot indicates that the binding is configured. Only a completed AI turn verifies inference. The manual Worker deployment workflow checks the deployed package version, then follows a completed example.com diagnostic with a real AI request and checks its answer for a unique marker. This consumes inference quota. To repeat that check, run `node scripts/verify-live-ai.mjs https://tracepilot-worker.smah0085.workers.dev`.
 
 Planning and synthesis accept native text, structured JSON plans, and compatible choices responses. Failure codes distinguish missing_binding, model_error, parse_error, rate_limited, and timeout. The fallback chain handles transient capacity, timeout and unavailable-model errors. A daily-quota error stops further attempts. Prompts use bounded evidence and conversation history, temperature 0.1, and a 640-token output limit. The free allocation is account-wide. These limits reduce usage but do not impose an account-wide billing ceiling on a paid plan. Check model availability before rollout; Cloudflare marks the configured light model deprecated. Model IDs can be changed in Wrangler variables without editing the client. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) · [Light model status](https://developers.cloudflare.com/workers-ai/models/llama-3.1-8b-instruct-fp8/)
 
@@ -86,7 +104,7 @@ Planning and synthesis accept native text, structured JSON plans, and compatible
 | --- | --- |
 | apps/web | React/Vite UI, run streaming, capture preview, comparison, evidence and export controls |
 | apps/worker | Playbooks, tool registry, providers, capture ingestion, deterministic comparison, Workers AI and KV storage |
-| packages/shared | Zod contracts, resolver normalization, observation formatting and shared configuration |
+| packages/shared | Zod contracts, target parsing, resolver normalization, evidence interpretation and shared configuration |
 | packages/local-capture | Local CLI, restricted loopback server, TShark field correlation and synthetic PCAPNG acceptance test |
 
 POST /api/chat accepts a playbook request with mode, symptom, optional sessionId and optional localCapture. Supply the parsed summary object as localCapture. The same request supports JSON and streaming via ?stream=1. Binary bodies, unknown capture fields, oversized requests and conflicting target filters are rejected. Agent follow-ups use mode agent and the existing session/run IDs.
@@ -104,7 +122,7 @@ npm run build
 (cd apps/worker && npx --no-install wrangler deploy --dry-run)
 ```
 
-The support browser test runs on CI with the runner’s Chrome. To run it locally, set `CHROME_PATH` to the full path of a Chrome or Chromium executable before running `npm test`. The test intercepts external requests. It never submits a payment or stars a repository.
+The workspace and support browser tests run on CI with the runner’s Chrome. To run it locally, set `CHROME_PATH` to the full path of a Chrome or Chromium executable before running `npm test`. The tests intercept external requests. They cover mobile and desktop layouts, interrupted streams, chat, extended checks, report downloads, offline reloading, capture previews and reconnecting. They never submit a payment or star a repository. To try the built PWA locally, run `npm run preview --workspace=apps/web` after building and open the localhost URL that Vite prints.
 
 The frontend deploy workflow publishes to this repository's existing **GitHub Pages** site. Its build targets https://tracepilot-worker.smah0085.workers.dev. The manual Worker deploy workflow runs Wrangler from apps/worker against **tracepilot-worker**. Its KV binding points to the existing production namespace and AI is a native binding. Deploy the compatible Worker before publishing a frontend that submits capture summaries. See the [deployment guide](apps/worker/DEPLOYMENT.md).
 

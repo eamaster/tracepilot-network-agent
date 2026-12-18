@@ -1,3 +1,4 @@
+import { targetURL } from '@tracepilot/shared';
 import type { Env } from '../env.js';
 import type { ToolInput, ToolOutput, EvidenceCard } from '@tracepilot/shared';
 import { CONFIG } from '@tracepilot/shared';
@@ -105,7 +106,7 @@ export async function radarTool(input: ToolInput, env: Env, logger: Logger): Pro
     // Extract domain from target (if URL) - use parsed domain for cache key consistency
     let domain = target;
     try {
-        const url = new URL(target.startsWith('http') ? target : `https://${target}`);
+        const url = targetURL(target);
         domain = url.hostname;
     } catch {
         // Use target as-is if not a valid URL

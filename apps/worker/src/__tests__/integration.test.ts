@@ -41,6 +41,35 @@ export default {fetch(req,env,ctx){
         const res=await worker.fetch('http://localhost/api/chat'+(stream?'?stream=1':''),{method:'POST',headers,body:JSON.stringify({mode:'agent',runId:run.runId,sessionId,message:'whats problem'})});
         expect(res.status).toBe(200);expect(await res.text()).toContain('The fixture observed HTTP 200 from the external Worker.');
     });
+    it('keeps summaries consistent across transport, both DNS families, run history and reports',async()=>{
+        const init={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'playbook',symptom:'https://google.com/path'})};
+        const json=await (await worker.fetch('http://localhost/api/chat',init)).json() as any;
+        const stream=await (await worker.fetch('http://localhost/api/chat?stream=1',init)).text();
+        const events=stream.trim().split('\n\n').map(line=>JSON.parse(line.slice(6)));
+        expect(events.at(-1)).toEqual({type:'agent.summary',data:json.summary});
+        expect(json.summary.whatFound.join(' ')).not.toContain('cloudflare A:');
+        const report=await (await worker.fetch('http://localhost/api/report/'+json.runId)).text();
+        for(const line of json.summary.whatFound) expect(report).toContain(line);
+        expect(json.evidence.find((e:any)=>e.type==='dns').payload.queries).toHaveLength(4);
+    });
+    it('checks an IP directly and distinguishes missing extended data from reputation results',async()=>{
+        const headers={'Content-Type':'application/json'};
+        const run=await (await worker.fetch('http://localhost/api/chat',{method:'POST',headers,
+            body:JSON.stringify({mode:'playbook',symptom:'192.0.2.1'})})).json() as any;
+        expect(run.evidence.map((card:any)=>card.type)).toEqual(['identity','http']);
+        expect(run.evidence[0].payload.asn).toBeUndefined();
+        expect(run.evidence[0].confidence).toBe('low');
+        const approval=await (await worker.fetch('http://localhost/api/deep/confirm',{method:'POST',headers,
+            body:JSON.stringify({runId:run.runId,tools:['peeringdb','ripe_atlas','peeringdb'],confirmed:true})})).json() as any;
+        expect(approval.progress).toEqual({peeringdb:'skipped',ripe_atlas:'skipped'});
+        const saved=await (await worker.fetch('http://localhost/api/run/'+run.runId)).json() as any;
+        expect(saved.evidence.map((e:any)=>e.type)).toEqual(['identity','http','check','check']);
+    });
+    it.each(['just words','https://127.0.0.1','http://user:password@example.com','example.com '+ 'b'.repeat(36)])('rejects unusable targets before starting a run: %s',async(symptom)=>{
+        const response=await worker.fetch('http://localhost/api/chat?stream=1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'playbook',symptom})});
+        expect(response.status).toBe(400);
+        expect(await response.text()).not.toContain('runId');
+    });
     it('reports binding readiness and model on both health routes',async()=>{
         for(const path of ['/health','/api/health'])expect(await (await worker.fetch('http://localhost'+path)).json()).toMatchObject({status:'ok',aiAvailable:true,aiModel:expect.any(String)});
     });

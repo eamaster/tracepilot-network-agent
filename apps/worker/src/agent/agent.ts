@@ -6,7 +6,7 @@ import type { IStorage, Session } from '../storage/kv-storage.js';
 import { callLLM, callLLMSynthesis } from '../llm/client.js';
 import { validateTarget } from '../security/ssrf.js';
 import { SSEEncoder } from '../utils/sse.js';
-import type { AgentPlan, EvidenceCard } from '@tracepilot/shared';
+import {mergeEvidence, type AgentPlan, type EvidenceCard } from '@tracepilot/shared';
 
 /**
  * Core agent logic for multi-turn conversation and dynamic tool planning
@@ -32,26 +32,6 @@ export interface AgentTurnResult {
         tools: string[];
         reason: string;
     };
-}
-
-/**
- * Merge evidence arrays with robust deduplication
- * Prefers evidence.id when present, falls back to composite key
- */
-function mergeEvidence(sessionEvidence: any[], runEvidence: any[]): any[] {
-    const merged = [...sessionEvidence];
-    const seen = new Set(
-        sessionEvidence.map(e => e.id || `${e.type}:${e.title}:${e.timestamp}`)
-    );
-
-    for (const evidence of runEvidence) {
-        const key = evidence.id || `${evidence.type}:${evidence.title}:${evidence.timestamp}`;
-        if (!seen.has(key)) {
-            merged.push(evidence);
-            seen.add(key);
-        }
-    }
-    return merged;
 }
 
 /**

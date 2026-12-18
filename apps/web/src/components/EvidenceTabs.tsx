@@ -1,106 +1,105 @@
-import { BrandMark } from './BrandMark';
 import type { DiagnosticSession } from '../hooks/useDiagnosticSession';
-import type { EvidenceCard } from '@tracepilot/shared';
-import { Comparison, Observation } from './capture/Observation';
+import { Observation } from './capture/Observation';
 import { DiagnosticSummaryCard } from './DiagnosticSummaryCard';
-const names: Record<string, string> = {
-    summary: 'Summary',
+import { Icon } from './Icon';
+
+const labels: Record<string, string> = {
+    summary: 'Overview',
+    check: 'Tool status',
     dns: 'DNS',
-    identity: 'Identity',
     http: 'HTTP',
+    identity: 'Network',
     radar: 'Radar',
     packet: 'Capture',
-    log: 'Log',
-    actions: 'Actions',
     tls: 'TLS',
+    log: 'Run log',
+    ripestat: 'RIPEstat',
+    routing: 'Routing',
+    reputation: 'Reputation',
+    threat: 'Threats',
+    uptime: 'Uptime',
 };
+
 export function EvidenceTabs({ session: s }: { session: DiagnosticSession }) {
-    const { result, currentTarget, streamingMessages, leftTab, phase } = s.state;
-    const cards: EvidenceCard[] = result?.evidence ?? s.state.streamingEvidence;
-    const keys = Array.from(
-        new Set([
-            'summary',
-            ...cards.map((c) => c.type).filter((k) => k !== 'comparison'),
-            'log',
-            'actions',
-        ]),
-    );
-    const tab = leftTab.replace(/^evidence-/, '');
+    const { runId, target, started, phase, evidence, progress, notes, log } = s.state;
+    const running = phase === 'running';
+    const group = (type: string) => (type === 'comparison' ? 'packet' : type);
+    const groups = new Set(evidence.map((c) => group(c.type)));
+    const tabs = Object.keys(labels).filter((key) => key === 'summary' || key === 'log' || groups.has(key));
+    const showLog = running || s.tab === 'log';
     return (
-        <section className="evidence-pane">
+        <section className="results panel" aria-label="Diagnostic results">
             <header className="pane-head">
-                <BrandMark />
                 <div>
-                    <small>Diagnostic run</small>
-                    <h2>{currentTarget || result?.target || 'Collecting evidence'}</h2>
+                    <h1>{target}</h1>
+                    <small>
+                        <Icon name="clock" size={14} />
+                        <time dateTime={started} title={started}>
+                            {started && new Date(started).toLocaleTimeString()}
+                        </time>{' '}
+                        · {running ? 'Checking…' : phase === 'deep' ? 'In progress' : 'External check'}
+                    </small>
                 </div>
+                <button
+                    disabled={!s.online || s.busy || !runId}
+                    className="download"
+                    title="Download report"
+                    aria-label="Download report"
+                    onClick={s.download}
+                >
+                    <Icon name="download" />
+                    <span>Report</span>
+                </button>
             </header>
-            <nav className="evidence-tabs" aria-label="Evidence views">
-                {keys.map((k) => (
+            <nav aria-label="Evidence views" className="tabs">
+                {tabs.map((tab) => (
                     <button
-                        key={k}
-                        aria-pressed={k === tab}
-                        onClick={() => s.dispatch({ type: 'SET_LEFT_TAB', tab: k })}
+                        key={tab}
+                        disabled={running}
+                        aria-pressed={showLog ? tab === 'log' : tab === s.tab}
+                        onClick={() => s.setTab(tab)}
                     >
-                        {names[k] ?? k} {cards.filter((c) => c.type === k).length || ''}
+                        {labels[tab]}
                     </button>
                 ))}
             </nav>
-            <div className="pane-scroll">
-                {tab === 'summary' &&
-                    (result ? (
-                        <>
-                            <Comparison cards={cards} />
-                            <DiagnosticSummaryCard summary={result.summary} />
-                        </>
-                    ) : (
-                        <p>Collecting observations…</p>
-                    ))}
-                {tab === 'log' && (
-                    <>
-                        <h2>Diagnostic log</h2>
-                        {streamingMessages.length ? (
-                            streamingMessages.map((m, i) => (
-                                <p className="log-row" key={i}>
-                                    {m.content}
+            <div className="pane-body">
+                {showLog ? (
+                    <section className="run-log" aria-live="polite">
+                        {running && <p className="loading">Collecting external observations…</p>}
+                        {log.map((line, i) => (
+                            <p key={i}>{line}</p>
+                        ))}
+                        {progress &&
+                            Object.entries(progress).map(([name, status]) => (
+                                <p key={name}>
+                                    <strong>{name}</strong> · {status.replace(/_/g, ' ')} {notes?.[name]}
                                 </p>
-                            ))
-                        ) : (
-                            <p>Waiting for diagnostic events…</p>
-                        )}
-                    </>
+                            ))}
+                        {!running && !log.length && !progress && <p>No log entries for this run.</p>}
+                    </section>
+                ) : s.tab === 'summary' ? (
+                    <DiagnosticSummaryCard session={s} />
+                ) : (
+                    evidence
+                        .filter((c) => group(c.type) === s.tab)
+                        .sort((a, b) => Number(b.type === 'comparison') - Number(a.type === 'comparison'))
+                        .map((card) => <Observation card={card} key={card.id} />)
                 )}
-                {tab === 'actions' && (
-                    <div className="actions">
-                        <h2>Run actions</h2>
-                        <button disabled={!result} onClick={s.handleDownloadReport}>
-                            Download report
-                        </button>{' '}
-                        <button
-                            disabled={phase !== 'ready' || s.deepToolsLoading}
-                            onClick={s.handleDeepDiagnostics}
-                        >
-                            Run deep diagnostics
-                        </button>
-                    </div>
-                )}
-                {cards
-                    .filter((c) => c.type === tab)
-                    .map((c) => (
-                        <article className="evidence" key={c.id}>
-                            <h3>{c.title}</h3>
-                            <Observation card={c} />
-                            <p>{c.notes}</p>
-                            <small>
-                                {c.confidence} confidence · {c.sources.map((x) => x.provider).join(', ')}
-                            </small>
-                            <details>
-                                <summary>Evidence details</summary>
-                                <pre>{JSON.stringify(c.payload, null, 2)}</pre>
-                            </details>
-                        </article>
-                    ))}
             </div>
+            {!running && (
+                <div className="panel-actions">
+                    <button disabled={!s.online || s.busy} onClick={s.requestDeep}>
+                        <Icon name="tune" />
+                        Extended checks
+                    </button>
+                    {s.tab !== 'summary' && (
+                        <button className="quiet" onClick={() => s.setTab('summary')}>
+                            Back to overview
+                        </button>
+                    )}
+                </div>
+            )}
         </section>
     );
 }

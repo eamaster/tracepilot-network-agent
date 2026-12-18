@@ -1,3 +1,4 @@
+import { targetURL } from '@tracepilot/shared';
 import {
     type EvidenceCard,
     type LocalCaptureSummary,
@@ -6,7 +7,7 @@ import {
 } from '@tracepilot/shared';
 
 export function compareCapture(target: string, evidence: EvidenceCard[], capture: LocalCaptureSummary) {
-    const url = new URL(target.includes('://') ? target : 'https://' + target);
+    const url = targetURL(target);
     const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
     const port = Number(url.port || (url.protocol === 'http:' ? 80 : 443));
     const dns = capture.findings.filter(

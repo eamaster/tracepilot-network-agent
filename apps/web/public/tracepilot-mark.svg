@@ -1,6 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="15" fill="#2556c7"/>
-  <path d="M13 44h9l17-24h9" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="48" cy="20" r="8" fill="#95f3dc"/>
-  <circle cx="48" cy="20" r="3" fill="#163574"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2=".75" y2="1">
+      <stop stop-color="#477bff"/><stop offset="1" stop-color="#1746bf"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#sky)"/>
+  <path d="M13 17h25a10 10 0 0 1 0 20H26m0-20v31" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="47" cy="27" r="9" fill="#71f5d2" stroke="#214dcc" stroke-width="2"/>
+  <circle cx="47" cy="27" r="3.5" fill="#123774"/>
+  <circle cx="26" cy="48" r="5" fill="#fff"/>
 </svg>
